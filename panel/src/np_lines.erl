@@ -169,6 +169,7 @@ authorize1(B) ->
     put(np_cc, maps:get(<<"cc">>, B, <<>>)),
     put(np_asn, np_util:int(maps:get(<<"asn">>, B, 0), 0)),
     put(np_isp, case maps:get(<<"isp">>, B, <<>>) of I when is_binary(I) -> I; _ -> <<>> end),
+    put(np_slot, np_util:int(maps:get(<<"slot">>, B, 0), 0)),
     EmptyUa = Ua =:= <<>> andalso np_util:sb(<<"disallow_empty_user_agents">>),
     Row = np_db:row(line_sql(), [User]),
     FmtOff = Type =:= <<"live">> andalso
@@ -694,7 +695,7 @@ connect_here(#{<<"preview">> := true}, C, Type, Id, Ip, _Ua, _Fmt) ->
 connect_here(L, C, Type, Id, Ip, Ua, Fmt) ->
     Lid = maps:get(<<"id">>, L),
     LidB = integer_to_binary(Lid),
-    Cid = binary:encode_hex(crypto:hash(sha, [LidB, $|, Ip, $|, Type, $|, integer_to_binary(Id)]), lowercase),
+    Cid = conn_id(LidB, Ip, Type, Id, Ua),
     case np_kv:q(["EXISTS", <<"np:kill:", Cid/binary>>]) of
         <<"1">> -> deny(403, <<"connection closed by admin">>);
         _ ->
@@ -719,6 +720,12 @@ connect_here(L, C, Type, Id, Ip, Ua, Fmt) ->
                     end
             end
     end.
+
+%% one viewer = line + address + app + content, like XC VM (two devices at one address are two screens); a device's
+%% second live MPEG-TS stream of the same channel has its slot from its server (as connID in the engine)
+conn_id(LidB, Ip, Type, Id, Ua) ->
+    S = case get(np_slot) of N when is_integer(N), N > 0 -> [$|, integer_to_binary(N)]; _ -> [] end,
+    binary:encode_hex(crypto:hash(sha, [LidB, $|, Ip, $|, Type, $|, integer_to_binary(Id), $|, np_util:bin(Ua) | S]), lowercase).
 
 %% modules that check each new connection ("hooks": {"connect": ...} in module.json)
 module_ok(L, Name, Type, Id, Ip, Ua) ->
@@ -753,10 +760,10 @@ connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, _LidB, Cid) ->
     F = fields(L, Type, Id, maps:get(<<"name">>, C), Ip, Ua, Fmt),
     case admit(L, Cid, F) of
         {<<"0">>, _} -> conn_full(429, <<"max connections reached">>);
-        {R, Close} ->
+        {R, {Close, Replace}} ->
             stats(R, L, Ip, Ua, Type, Id, Cid),
             viewer(R, Cid, L, F),
-            {ok, #{<<"conn_id">> => Cid, <<"line_id">> => Lid, <<"close">> => Close, <<"restreamer">> => maps:get(<<"is_restreamer">>, L, false) =:= true,
+            {ok, #{<<"conn_id">> => Cid, <<"line_id">> => Lid, <<"close">> => Close, <<"replace">> => Replace, <<"restreamer">> => maps:get(<<"is_restreamer">>, L, false) =:= true,
                    <<"content">> => conn_content(C)}}
     end.
 
@@ -854,8 +861,9 @@ opened(M, Node) ->
             case Bad orelse admit(L, Cid, F) of
                 true -> np_sync:push(Node, #{t => kill, ids => [Cid]});
                 {<<"0">>, _} -> np_sync:push(Node, #{t => kill, ids => [Cid]});
-                {R, Close} ->
+                {R, {Close, Replace}} ->
                     _ = Close =/= [] andalso np_sync:push(Node, #{t => kill, ids => Close}),
+                    _ = Replace =/= [] andalso np_sync:push(Node, #{t => kill, ids => Replace, why => replaced}),
                     record_isp(L),
                     record_country(L),
                     stats(R, L, Ip, G(<<"ua">>), Type, Id, Cid),
@@ -873,17 +881,19 @@ started(F, M) ->
     end.
 
 %% full line, like XC_VM: the newest connection wins and the oldest close, same device (IP + app) first, then same IP, then any.
-%% Returns {admit result, connections the requesting node must close now}; other nodes close theirs at the next heartbeat.
+%% Returns {admit result, {connections the requesting node must close now, ones it closes after their card}}; other nodes
+%% are told at once (and at their next heartbeat). The card: a device closed for another device sees it on its picture
+%% first (Settings > Too many connections card), then it is closed; coming back, it is a new connection and wins.
 admit(L, Cid, F) ->
     Max = maps:get(<<"max_connections">>, L),
     case np_live:admit(Max, Cid, F) of
         <<"0">> when Max > 0 ->
-            Close = make_room(maps:get(<<"line_id">>, F), Max, maps:get(<<"ip">>, F), maps:get(<<"ua">>, F), maps:get(<<"node">>, F)),
+            Close = make_room(L, Max, F),
             {np_live:admit(Max, Cid, F), Close};
-        R -> {R, []}
+        R -> {R, {[], []}}
     end.
 
-make_room(LidB, Max, Ip, Ua, Node) ->
+make_room(L, Max, #{<<"line_id">> := LidB, <<"ip">> := Ip, <<"ua">> := Ua, <<"node">> := Node}) ->
     Cids = np_live:line_cids(LidB),
     Ds = np_live:details(Cids),
     Orphans = Cids -- [C || #{<<"conn_id">> := C} <- Ds],
@@ -892,10 +902,25 @@ make_room(LidB, Max, Ip, Ua, Node) ->
     Victims = lists:sublist([M || {_, M} <- lists:sort([{Rank(M), M} || M <- Ds])], max(0, length(Ds) - Max + 1)),
     Vids = [C || #{<<"conn_id">> := C} <- Victims],
     log_closed(Vids, <<"replaced">>),
+    %% the card: another device (the same one changing channel, a restreamer line: closed at once)
+    Card = case maps:get(<<"is_restreamer">>, L, false) of
+               true -> [];
+               _ -> [C || #{<<"conn_id">> := C} = M <- Victims, not same_dev(M, Ip, Ua)]
+           end,
     np_live:remove([{C, LidB} || C <- Orphans ++ Vids]),
-    [begin np_live:kill_mark(N, C), np_sync:push(np_util:int(N, 1), #{t => kill, ids => [C]}) end
+    [begin np_live:kill_mark(N, C), np_sync:push(np_util:int(N, 1), kill_msg(C, Card)) end
      || #{<<"conn_id">> := C, <<"node">> := N} <- Victims, N =/= Node],
-    [C || #{<<"conn_id">> := C} = M <- Victims, maps:get(<<"node">>, M, Node) =:= Node].
+    Here = [C || #{<<"conn_id">> := C} = M <- Victims, maps:get(<<"node">>, M, Node) =:= Node],
+    {Here -- Card, [C || C <- Here, lists:member(C, Card)]}.
+
+%% a device closed for another device: its server shows it the card first (the plain kill at the heartbeat waits for it)
+kill_msg(C, Card) ->
+    case lists:member(C, Card) of
+        true -> #{t => kill, ids => [C], why => replaced};
+        false -> #{t => kill, ids => [C]}
+    end.
+
+same_dev(M, Ip, Ua) -> maps:get(<<"ip">>, M, <<>>) =:= Ip andalso maps:get(<<"ua">>, M, <<>>) =:= Ua.
 
 %% Go sends alive [{c, l}], closed [{c, l}] and node stats; reply with connections to kill
 %% a server opened its new port (Edit server): tell every engine (proxies relay to it, load balancers follow the main)

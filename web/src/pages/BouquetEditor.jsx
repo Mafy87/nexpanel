@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownAZ, Check, ChevronDown, ChevronRight, ChevronUp, Clapperboard, Film, FolderTree, GripVertical, ListPlus, Loader2, Plus, RefreshCw, Search, Trash2, Tv, X } from "lucide-react";
+import { ArrowDownAZ, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, Clapperboard, Film, FolderTree, GripVertical, ListPlus, Loader2, Minus, MoveRight, Plus, RefreshCw, Search, Trash2, Tv, X } from "lucide-react";
 import { api } from "../api";
 import { Button, Input, Modal, cx, useToast } from "../ui";
 
@@ -181,15 +181,77 @@ function Items({ kind, items, inSet, ops, showCat, empty }) {
   );
 }
 
+// the selected items moved together to position `to` of the others, their own order kept
+export const moveSel = (all, sel, to) => {
+  const keep = all.filter((x) => !sel.has(x));
+  const at = Math.max(0, Math.min(to, keep.length));
+  return [...keep.slice(0, at), ...all.filter((x) => sel.has(x)), ...keep.slice(at)];
+};
+// each selected item one step up (d = -1) or down (d = 1), never past another selected one
+export const stepSel = (all, sel, d) => {
+  const a = [...all];
+  const idx = d < 0 ? [...a.keys()] : [...a.keys()].reverse();
+  for (const i of idx) {
+    const j = i + d;
+    if (sel.has(a[i]) && j >= 0 && j < a.length && !sel.has(a[j])) [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+};
+
+function SelBar({ count, total, onMove, onStep, onPos, onRemove, onClear }) {
+  const [pos, setPos] = useState("");
+  const go = () => { const p = parseInt(pos, 10); if (p >= 1) { onPos(p - 1); setPos(""); } };
+  const b = "h-8 w-8 inline-flex items-center justify-center rounded text-slate-300 hover:bg-white/10";
+  return (
+    <div className="px-3 py-2 border-b border-blue-500/30 bg-blue-600/10 flex flex-wrap items-center gap-1.5" data-testid="bouquet-sel-bar">
+      <span className="text-xs font-semibold text-blue-200 mr-1" data-testid="bouquet-sel-count">{count} selected</span>
+      <button type="button" title="To the top" onClick={() => onMove(0)} className={b} data-testid="bouquet-sel-top-btn"><ChevronsUp className="w-4 h-4" /></button>
+      <button type="button" title="Up" onClick={() => onStep(-1)} className={b} data-testid="bouquet-sel-up-btn"><ChevronUp className="w-4 h-4" /></button>
+      <button type="button" title="Down" onClick={() => onStep(1)} className={b} data-testid="bouquet-sel-down-btn"><ChevronDown className="w-4 h-4" /></button>
+      <button type="button" title="To the bottom" onClick={() => onMove(total)} className={b} data-testid="bouquet-sel-bottom-btn"><ChevronsDown className="w-4 h-4" /></button>
+      <span className="inline-flex items-center gap-1">
+        <Input type="number" min={1} max={total} value={pos} onChange={(e) => setPos(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), go())} placeholder="Position" className="h-8 w-28" data-testid="bouquet-sel-pos-input" />
+        <Button icon={MoveRight} onClick={go} disabled={!(parseInt(pos, 10) >= 1)} data-testid="bouquet-sel-move-btn">Move</Button>
+      </span>
+      <span className="ml-auto inline-flex gap-1.5">
+        <Button icon={X} variant="danger" onClick={onRemove} data-testid="bouquet-sel-remove-btn">Remove</Button>
+        <Button onClick={onClear} data-testid="bouquet-sel-clear-btn">Unselect</Button>
+      </span>
+    </div>
+  );
+}
+
 function InBouquet({ kind, list, ids, by, cats, ops }) {
   const [q, setQ] = useState("");
   const [n, setN] = useState(STEP);
   const [drag, setDrag] = useState(null);
   const [sure, setSure] = useState(false);
+  const [sel, setSel] = useState(() => new Set());
+  const [last, setLast] = useState(null);
   const all = useMemo(() => ids.filter((id) => by[id]), [ids, by]);
   const shown = q.trim() ? all.filter((id) => norm(by[id].name).includes(norm(q.trim()))) : all;
   const canMove = !q.trim();
+  const picked = new Set(all.filter((id) => sel.has(id)));
   const move = (from, to) => { if (to < 0 || to >= all.length) return; const a = [...all]; const [x] = a.splice(from, 1); a.splice(to, 0, x); ops.setIds(a); };
+  // click: one item; Shift+click: the range from the last one clicked (in the list as shown)
+  const pick = (id, e) => {
+    const s = new Set(picked);
+    if (e.shiftKey && last != null && shown.includes(last)) {
+      const [a, b] = [shown.indexOf(last), shown.indexOf(id)].sort((x, y) => x - y);
+      shown.slice(a, b + 1).forEach((x) => s.add(x));
+    } else if (s.has(id)) s.delete(id);
+    else s.add(id);
+    setSel(s); setLast(id);
+  };
+  const allShown = shown.length > 0 && shown.every((id) => picked.has(id));
+  const pickShown = () => { const s = new Set(picked); shown.forEach((id) => (allShown ? s.delete(id) : s.add(id))); setSel(s); };
+  // a selected row dragged: the whole selection goes there (before the row it is dropped on, after it when going down)
+  const drop = (from, i) => {
+    if (picked.has(all[from]) && picked.size > 1) {
+      if (picked.has(all[i])) return;
+      ops.setIds(moveSel(all, picked, all.slice(0, i + (i > from ? 1 : 0)).filter((x) => !picked.has(x)).length));
+    } else move(from, i);
+  };
   const sortBy = (fs) => ops.setIds([...all].sort((a, b) => fs.reduce((r, f) => r || f(by[a]).localeCompare(f(by[b])), 0)));
   const catName = (c) => (list || []).find((i) => i.cat === c)?.category || (list || []).flatMap((i) => i.more || []).find((x) => x.id === c)?.name || `#${c}`;
   return (
@@ -210,17 +272,26 @@ function InBouquet({ kind, list, ids, by, cats, ops }) {
         </div>
       )}
       {all.length > 8 && <SearchBox q={q} setQ={setQ} placeholder="Find in this bouquet…" testid="bouquet-in-search-input" />}
+      {picked.size > 0 && <SelBar count={picked.size} total={all.length} onMove={(to) => ops.setIds(moveSel(all, picked, to))} onStep={(d) => ops.setIds(stepSel(all, picked, d))}
+        onPos={(to) => ops.setIds(moveSel(all, picked, to))} onRemove={() => { ops.remove([...picked]); setSel(new Set()); }} onClear={() => setSel(new Set())} />}
+      {all.length > 1 && (
+        <button type="button" onClick={pickShown} className="px-3 h-9 border-b border-white/10 flex items-center gap-2 text-left text-xs text-slate-400 hover:text-slate-200" data-testid="bouquet-select-all">
+          <Box on={allShown} some={!allShown && shown.some((id) => picked.has(id))} />{allShown ? "Unselect" : "Select"} all {q.trim() ? `${shown.length} found` : shown.length}
+          <span className="ml-auto text-[10px] text-slate-500 hidden sm:inline">Shift+click: a range</span>
+        </button>
+      )}
       {!list ? <Loading /> : (
         <div className="flex-1 overflow-y-auto overscroll-contain">
           {all.length === 0 && <p className="text-xs text-slate-500 p-4" data-testid="bouquet-empty">Nothing yet. Add whole categories or single items from "Add content".</p>}
           {shown.slice(0, n).map((id) => {
             const i = all.indexOf(id);
             return (
-              <div key={id} draggable={canMove} onDragStart={() => setDrag(i)} onDragOver={(e) => canMove && e.preventDefault()} onDrop={() => { if (drag !== null) move(drag, i); setDrag(null); }} onDragEnd={() => setDrag(null)}
-                className={cx("flex items-center gap-1.5 pl-1 pr-2 h-11 sm:h-9 border-b border-white/5 text-[13px] text-slate-200 hover:bg-white/5", drag === i && "opacity-40")} data-testid={`bouquet-order-${id}`}>
+              <div key={id} draggable={canMove} onDragStart={() => setDrag(i)} onDragOver={(e) => canMove && e.preventDefault()} onDrop={() => { if (drag !== null) drop(drag, i); setDrag(null); }} onDragEnd={() => setDrag(null)}
+                className={cx("flex items-center gap-1.5 pl-1 pr-2 h-11 sm:h-9 border-b border-white/5 text-[13px] text-slate-200 hover:bg-white/5", picked.has(id) && "bg-blue-600/10", (drag === i || (drag !== null && picked.has(all[drag]) && picked.has(id))) && "opacity-40")} data-testid={`bouquet-order-${id}`}>
                 {canMove ? <GripVertical className="hidden sm:block w-4 h-4 text-slate-600 cursor-grab shrink-0" /> : <span className="hidden sm:block w-4" />}
-                <span className="font-mono text-[10px] text-slate-600 w-9 text-right shrink-0">{i + 1}</span>
-                <div className="flex-1 min-w-0"><div className="truncate">{by[id].name}</div><div className="truncate text-[10px] text-slate-500 sm:hidden">{by[id].category}</div></div>
+                <button type="button" onClick={(e) => pick(id, e)} className="h-8 w-7 inline-flex items-center justify-center shrink-0" data-testid={`bouquet-select-${id}`}><Box on={picked.has(id)} /></button>
+                <span className="font-mono text-[10px] text-slate-600 w-9 text-right shrink-0" data-testid={`bouquet-pos-${id}`}>{i + 1}</span>
+                <div className="flex-1 min-w-0 cursor-pointer select-none" onClick={(e) => pick(id, e)}><div className="truncate">{by[id].name}</div><div className="truncate text-[10px] text-slate-500 sm:hidden">{by[id].category}</div></div>
                 <span className="hidden sm:block text-[10px] text-slate-500 truncate max-w-[30%]">{by[id].category}</span>
                 {canMove && <>
                   <button type="button" disabled={i === 0} onClick={() => move(i, i - 1)} className="h-8 w-8 inline-flex items-center justify-center rounded text-slate-400 hover:bg-white/10 disabled:opacity-25" data-testid={`bouquet-order-up-${id}`}><ChevronUp className="w-4 h-4" /></button>
@@ -233,10 +304,16 @@ function InBouquet({ kind, list, ids, by, cats, ops }) {
           {shown.length > n && <button type="button" onClick={() => setN(n + STEP * 4)} className="w-full h-10 text-xs text-blue-300 hover:bg-white/5" data-testid="bouquet-order-more-btn">Show more ({shown.length - n} left)</button>}
         </div>
       )}
-      {all.length > 1 && <p className="px-3 py-2 border-t border-white/10 text-[11px] text-slate-500">Drag or use the arrows to reorder. Apps follow it when Settings › Channel order is "Bouquet order".</p>}
+      {all.length > 1 && <p className="px-3 py-2 border-t border-white/10 text-[11px] text-slate-500">Drag or use the arrows to reorder; select several (Shift+click for a range, or search then Select all) to move them together. Apps follow it when Settings › Channel order is "Bouquet order".</p>}
     </Pane>
   );
 }
+
+const Box = ({ on, some }) => (
+  <span className={cx("w-4 h-4 rounded inline-flex items-center justify-center border shrink-0 transition-colors", on || some ? "bg-blue-600 border-blue-600 text-white" : "border-slate-600")}>
+    {on ? <Check className="w-3 h-3" /> : some ? <Minus className="w-3 h-3" /> : null}
+  </span>
+);
 
 // bulk action of the Live Streams / Movies / Series lists
 export function AddToBouquet({ kind, ids, done, bouquets }) {

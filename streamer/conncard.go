@@ -6,18 +6,20 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Status videos > Too many connections: the admin's card instead of the video when he wants (shown exactly where
-// XC VM shows its "connected" video). Like the video, one card for everybody: made ahead once per text where viewers
-// are (renewTick; the main of a cluster makes none, its refused viewers are sent to a load balancer), a 10 s still
-// clip with silent sound played like the video (TS loop, HLS, movies once).
+// Status videos: each status (offline channel, banned, expired, expiring soon, too many connections) shows the admin's
+// card or the video. A new installation starts with the cards (their default words), an update keeps the videos until
+// the admin chooses the cards. Like the video, one card for everybody: made ahead once per text where viewers are
+// (renewTick; the main of a cluster makes none, its refused viewers are sent to a load balancer), a 10 s still clip
+// with silent sound played like the video (TS loop, HLS, movies once).
 
-type connCardDef struct {
+type cardDef struct {
 	On    bool   `json:"on"`
 	Title string `json:"title"`
 	Body  string `json:"body"`
@@ -27,49 +29,78 @@ type connCardDef struct {
 const connCardSecs = 10
 
 var (
-	connCardMu  sync.Mutex
-	connCardKey string
-	connCardC   *clip
+	statusCardMu sync.Mutex
+	statusCards  = map[string]keyedClip{}
 )
 
-// serveStatus: the status clip of a refused viewer, the card for too many connections when the admin chose it
-func serveStatus(w http.ResponseWriter, r *http.Request, kind, fmtx string) bool {
-	if kind == "connections" && cfg().ConnCard.On && statusVideo(kind) != nil {
-		if c, key := connCard(); c != nil {
-			return serveClip(w, r, kind, c, "/nexvideo/connections.ts?c="+key, fmtx, nil)
-		}
-	}
-	return serveVideo(w, r, kind, fmtx)
+type keyedClip struct {
+	key string
+	c   *clip
 }
 
-// connCard: the card of the admin's current words, made once (now if it was not made ahead)
-func connCard() (*clip, string) {
+// cardTextOf: the admin's card for a status, false when that status shows the video
+func cardTextOf(kind string) (cardText, bool) {
 	s := cfg()
-	t := cardText{Title: s.ConnCard.Title, Body: s.ConnCard.Body, Style: s.ConnCard.Style, Brand: s.Brand}
+	d := s.Cards[kind]
+	if !d.On {
+		return cardText{}, false
+	}
+	return cardText{Title: d.Title, Body: d.Body, Style: d.Style, Brand: s.Brand}, true
+}
+
+func textKey(t cardText) string {
 	b, _ := json.Marshal(t)
 	sum := sha256.Sum256(b)
-	key := hex.EncodeToString(sum[:8])
-	connCardMu.Lock()
-	defer connCardMu.Unlock()
-	if connCardC == nil || connCardKey != key {
-		c, err := cardClip(t)
-		if err != nil {
-			return nil, ""
-		}
-		connCardKey, connCardC = key, c
-	}
-	return connCardC, connCardKey
+	return hex.EncodeToString(sum[:8])
 }
 
-// connCardTick (each minute, and when the settings change): made ahead on a server with viewers, dropped elsewhere
-func connCardTick() {
-	if !cfg().ConnCard.On || connCount() == 0 {
-		connCardMu.Lock()
-		connCardKey, connCardC = "", nil
-		connCardMu.Unlock()
+// statusCard: the card of a status in the admin's current words, made once (now if it was not made ahead); nil: the video
+func statusCard(kind string) (*clip, string) {
+	t, on := cardTextOf(kind)
+	if !on {
+		return nil, ""
+	}
+	key := textKey(t)
+	statusCardMu.Lock()
+	defer statusCardMu.Unlock()
+	if k := statusCards[kind]; k.c != nil && k.key == key {
+		return k.c, key
+	}
+	c, err := cardClip(t)
+	if err != nil {
+		return nil, ""
+	}
+	statusCards[kind] = keyedClip{key, c}
+	return c, key
+}
+
+// statusCardsTick (each minute, and when the settings change): made ahead on a server with viewers, dropped elsewhere
+func statusCardsTick() {
+	tpl := connCardTpl()
+	if connCount() == 0 || tpl == nil {
+		connTplMu.Lock()
+		connTplKey, connTpl = "", nil
+		connTplMu.Unlock()
+	}
+	for _, k := range videoKinds {
+		if _, on := cardTextOf(k); on && connCount() > 0 && statusVideo(k) != nil {
+			statusCard(k)
+			continue
+		}
+		statusCardMu.Lock()
+		delete(statusCards, k)
+		statusCardMu.Unlock()
+	}
+	if connCount() == 0 || tpl == nil {
 		return
 	}
-	connCard()
+	// the card on a replaced viewer's own picture: encoded ahead for the sizes in use (on screen at once when needed)
+	for _, z := range cardSizesInUse() {
+		tpl.mu.Lock()
+		p := tpl.encoded(z[0], z[1], z[2], z[3])
+		tpl.mu.Unlock()
+		<-p.ready
+	}
 }
 
 // cardClip: the card as a 1280x720 H.264 still (a keyframe every 0.2 s) with silent AAC, connCardSecs long
@@ -90,6 +121,95 @@ func cardClip(t cardText) (*clip, error) {
 	m.write(append(ss, sil...))
 	data := m.take()
 	return &clip{data: data, dur: tsDuration(data)}, nil
+}
+
+const connCardHold = 10 * time.Second // the card on a replaced viewer's picture before its connection closes
+
+var (
+	connTplMu  sync.Mutex
+	connTplKey string
+	connTpl    *cardJob // the admin's card, its pictures encoded once per channel size
+)
+
+// connCardTpl: the admin's card for viewers replaced on their full line, its pictures encoded once per channel size
+// (nil when off)
+func connCardTpl() *cardJob {
+	t, on := cardTextOf("connections")
+	if !on {
+		return nil
+	}
+	key := textKey(t)
+	connTplMu.Lock()
+	defer connTplMu.Unlock()
+	if connTpl == nil || connTplKey != key {
+		connTplKey = key
+		connTpl = &cardJob{img: renderCard(t), added: time.Now(), pics: map[string]*cardPic{}, stat: map[string]int{}}
+	}
+	return connTpl
+}
+
+// connCardJob: the card for one replaced viewer (Settings > Too many connections card), nil when off
+func connCardJob() *cardJob {
+	tpl := connCardTpl()
+	if tpl == nil {
+		return nil
+	}
+	now := time.Now()
+	return &cardJob{id: renewSeq.Add(-1), secs: int((connCardHold + 5*time.Second) / time.Second), added: now, start: now, cache: tpl, stat: map[string]int{}}
+}
+
+// replaceConns: viewers closed for another device of their full line: their picture turns into the card, then the
+// connection closes, so a player that does not come back stays on the card. Without the card (or a restreamer, a
+// viewer served by the other engine since an update) closed at once.
+func replaceConns(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	jobs := make([]*cardJob, len(ids)) // drawn outside the lock (the first one draws the card)
+	for i := range ids {
+		jobs[i] = connCardJob()
+	}
+	var now []string
+	connMu.Lock()
+	for i, id := range ids {
+		c, j := conns[id], jobs[i]
+		switch {
+		case c != nil && c.leaving:
+		case j != nil && c != nil && !c.killed && !c.moved && !c.rs:
+			c.leaving = true
+			c.card.Store(j)
+			go leaveAfterCard(c, j)
+		default:
+			now = append(now, id)
+		}
+	}
+	connMu.Unlock()
+	authForget(ids)
+	closeConns(now)
+}
+
+// leaveAfterCard: closed connCardHold after its card came on screen, sooner when it cannot show (not H.264, ...)
+func leaveAfterCard(c *conn, j *cardJob) {
+	start, shown := time.Now(), time.Time{}
+	for {
+		time.Sleep(250 * time.Millisecond)
+		if shown.IsZero() && j.counted("shown") > 0 {
+			shown = time.Now()
+		}
+		el := time.Since(start)
+		if (!shown.IsZero() && time.Since(shown) >= connCardHold) || (shown.IsZero() && el > connCardHold) || el > connCardHold+8*time.Second {
+			break
+		}
+	}
+	if shown.IsZero() {
+		j.mu.Lock()
+		log.Printf("too many connections: the card could not show on %.8s (%v), closed", c.id, j.stat)
+		j.mu.Unlock()
+	}
+	connMu.Lock()
+	c.leaving = false
+	connMu.Unlock()
+	closeConns([]string{c.id})
 }
 
 // GET /nexstatus/<payload>.<mac>.<ts|m3u8|vod>: a viewer the main refused for too many connections, sent here by it (the
@@ -118,7 +238,7 @@ func serveNexStatus(w http.ResponseWriter, r *http.Request, name string) {
 		http.NotFound(w, r)
 		return
 	}
-	if !serveStatus(w, r, p.K, fmtx) {
+	if !serveVideo(w, r, p.K, fmtx) {
 		http.Error(w, "line already in use from another IP", http.StatusForbidden)
 	}
 }

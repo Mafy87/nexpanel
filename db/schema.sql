@@ -221,6 +221,10 @@ CREATE TABLE IF NOT EXISTS settings (
   value jsonb NOT NULL
 );
 
+-- 1.6.3: a new installation (no setting yet) shows cards instead of the status videos, with these words; the admin edits
+-- them in Settings > Status videos. An update keeps the videos (below) until the admin chooses the cards.
+INSERT INTO settings(key, value) SELECT 'status_cards', '{"offline": {"on": true, "title": "This channel is unavailable right now", "body": "It will be back soon. Try another channel or come back in a few minutes.", "style": "night"}, "banned": {"on": true, "title": "This account is disabled", "body": "Contact your provider to get your access back.", "style": "alert"}, "expired": {"on": true, "title": "Your subscription has expired", "body": "Contact your provider to renew it and watch again.", "style": "alert"}, "expiring": {"on": true, "title": "Your subscription ends soon", "body": "Contact your provider to renew it and keep watching without a break.", "style": "light"}, "connections": {"on": true, "title": "This account is already in use", "body": "This subscription is already playing on another device. Stop it there, then try again.", "style": "alert"}}' WHERE NOT EXISTS (SELECT 1 FROM settings);
+
 INSERT INTO settings(key, value) VALUES
   ('service_name', '"NexPanel"'),
   ('timezone', '"America/Toronto"'),
@@ -1481,5 +1485,9 @@ CREATE OR REPLACE FUNCTION np_img(t text) RETURNS text LANGUAGE sql STABLE PARAL
     ELSE coalesce('@np-img@' || nullif(regexp_replace(t, '^(\./)+', ''), ''), t)
   END $$;
 
--- 1.6.2: Status videos > Too many connections: a card (the admin's words, the same for everybody) instead of the video, when he wants
-INSERT INTO settings(key, value) VALUES ('conn_card', '{"on": false, "title": "This account is already in use", "body": "This subscription is already playing on another device. Stop it there, then try again.", "style": "alert"}') ON CONFLICT (key) DO NOTHING;
+-- 1.6.3: an update keeps the status videos (cards off, default words ready), the Too many connections card of 1.6.2 as the
+-- admin wrote it
+INSERT INTO settings(key, value) SELECT 'status_cards', '{"offline": {"on": false, "title": "This channel is unavailable right now", "body": "It will be back soon. Try another channel or come back in a few minutes.", "style": "night"}, "banned": {"on": false, "title": "This account is disabled", "body": "Contact your provider to get your access back.", "style": "alert"}, "expired": {"on": false, "title": "Your subscription has expired", "body": "Contact your provider to renew it and watch again.", "style": "alert"}, "expiring": {"on": false, "title": "Your subscription ends soon", "body": "Contact your provider to renew it and keep watching without a break.", "style": "light"}}'::jsonb || jsonb_build_object('connections',
+    coalesce((SELECT value FROM settings WHERE key = 'conn_card'), '{"on": false, "title": "This account is already in use", "body": "This subscription is already playing on another device. Stop it there, then try again.", "style": "alert"}'::jsonb))
+ON CONFLICT (key) DO NOTHING;
+DELETE FROM settings WHERE key = 'conn_card';

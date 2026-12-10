@@ -41,7 +41,13 @@ func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string)
 	if isHLS {
 		fmtx = "m3u8"
 	}
-	res, err := authorize(user, pass, "live", id, clientIP(r), r.UserAgent(), fmtx, viaOf(r))
+	slot := 0
+	if !isHLS {
+		k := user + "\x00" + pass + "\x00" + strconv.FormatInt(id, 10) + "\x00" + clientIP(r) + "\x00" + r.UserAgent()
+		slot = tsSlotTake(k)
+		defer tsSlotFree(k, slot)
+	}
+	res, err := authorizeSlot(user, pass, "live", id, clientIP(r), r.UserAgent(), fmtx, viaOf(r), slot)
 	if err != nil {
 		authFail(w, r, err, fmtx)
 		return
@@ -84,6 +90,44 @@ func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string)
 	}
 	w.WriteHeader(200)
 	pumpTS(w, r, h, c.kill, &tsHand{c: c})
+}
+
+// live MPEG-TS: each stream a player holds open is its own connection, like XC VM (two identical devices at one
+// address on one channel are two screens); a device's first stream keeps the plain id, a second one meanwhile slot 1
+var (
+	tsSlotMu sync.Mutex
+	tsSlots  = map[string][]bool{}
+)
+
+func tsSlotTake(k string) int {
+	tsSlotMu.Lock()
+	defer tsSlotMu.Unlock()
+	u := tsSlots[k]
+	for i, busy := range u {
+		if !busy {
+			u[i] = true
+			return i
+		}
+	}
+	tsSlots[k] = append(u, true)
+	return len(u)
+}
+
+func tsSlotFree(k string, n int) {
+	tsSlotMu.Lock()
+	defer tsSlotMu.Unlock()
+	u := tsSlots[k]
+	if n < len(u) {
+		u[n] = false
+	}
+	for len(u) > 0 && !u[len(u)-1] {
+		u = u[:len(u)-1]
+	}
+	if len(u) == 0 {
+		delete(tsSlots, k)
+	} else {
+		tsSlots[k] = u
+	}
 }
 
 // offlineClip: the offline clip for a player; a restreamer line (another panel pulling the channel) gets a plain 503

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -19,6 +20,31 @@ type statusErr struct {
 }
 
 func (e *statusErr) Error() string { return fmt.Sprintf("HTTP %d", e.code) }
+
+// refusal: the source refuses the channel (401 / 403: an expired address or token) since when (unix), cleared by the
+// next piece it gives; in the channel's stats (xaapi source_error) for the scripts that renew the address
+type refusal struct{ code, since atomic.Int64 }
+
+func (r *refusal) note(err error) {
+	if c := httpCode(err); c == 401 || c == 403 {
+		if r.code.Swap(int64(c)) == 0 {
+			r.since.Store(time.Now().Unix())
+		}
+	}
+}
+
+func (r *refusal) clear() {
+	if r.code.Load() != 0 {
+		r.code.Store(0)
+	}
+}
+
+func (r *refusal) stat() map[string]int64 {
+	if c := r.code.Load(); c != 0 {
+		return map[string]int64{"code": c, "since": r.since.Load()}
+	}
+	return nil
+}
 
 func newStatusErr(resp *http.Response) error {
 	e := &statusErr{code: resp.StatusCode}

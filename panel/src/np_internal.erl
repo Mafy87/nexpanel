@@ -14,7 +14,7 @@
                       <<"waf_enabled">>, <<"waf_mode">>, <<"waf_ban_minutes">>, <<"waf_sqli">>, <<"waf_xss">>, <<"waf_traversal">>, <<"waf_cmd">>,
                       <<"waf_scanners">>, <<"waf_probes">>, <<"waf_404_limit">>, <<"waf_denied_limit">>, <<"waf_perm_attacks">>, <<"waf_perm_logins">>,
                       <<"waf_ssh">>, <<"ssh_bf_users">>, <<"ssh_bf_fails">>, <<"ssh_bf_fast">>, <<"ssh_bf_window">>, <<"ssh_perm_tries">>,
-                      <<"status_videos">>, <<"status_video_ver">>, <<"conn_card">>, <<"service_name">>,
+                      <<"status_videos">>, <<"status_video_ver">>, <<"status_cards">>, <<"service_name">>,
                       %% restreamer lines
                       <<"restreamer_multi_ip">>, <<"restreamer_no_flood">>, <<"restreamer_no_kick">>, <<"restreamer_own_prebuffer">>,
                       <<"restreamer_prebuffer_s">>, <<"disable_ts_allow_restream">>, <<"disable_hls_allow_restream">>,
@@ -34,7 +34,9 @@ engine_settings() ->
     (maps:with(?ENGINE_KEYS, np_db:settings()))#{<<"ssl_off_nodes">> =>
         [I || #{<<"id">> := I, <<"role">> := R, <<"ssl_enabled">> := E} <- np_cluster:servers(), R =/= <<"proxy">>, E =/= true],
                                                          <<"link_pins">> => np_link:pins(), <<"waf_trusted">> => np_security:trusted(),
-                                                         <<"waf_soft">> => np_security:admin_ips(), <<"renewal_card_ver">> => np_rcards:vers()}.
+                                                         <<"waf_soft">> => np_security:admin_ips(), <<"renewal_card_ver">> => np_rcards:vers(),
+                                                         %% engines before 1.6.3 (load balancers not updated yet): their Too many connections card
+                                                         <<"conn_card">> => case np_db:setting(<<"status_cards">>) of #{<<"connections">> := C} -> C; _ -> #{} end}.
 
 %% API for the streaming engines: the local one (node 1) and the load balancers (own key + registered IP)
 handle(Path, Req) ->

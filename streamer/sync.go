@@ -231,7 +231,11 @@ func handleMsg(data []byte) {
 			}
 			connMu.Unlock()
 		}
-		closeConns(ids)
+		if m.Why == "replaced" {
+			replaceConns(ids)
+		} else {
+			closeConns(ids)
+		}
 	case "snap":
 		staging = newReplica()
 		staging.Seq = m.Seq
@@ -328,7 +332,7 @@ func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, 
 	var same []*conn
 	var first *conn
 	for _, c := range conns {
-		if c.line != l.ID || c.killed || c.id == cid {
+		if c.line != l.ID || c.killed || c.leaving || c.id == cid {
 			continue
 		}
 		if localOpen[c.id] != nil && (first == nil || c.started.Before(first.started)) {
@@ -357,11 +361,32 @@ func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, 
 		connMu.Unlock()
 		return deny(429, "max connections reached")
 	}
-	var victims []string
+	// full: the same device closes first, then the same address, then the oldest (as the panel); another device
+	// closed sees the card on its picture first (replaceConns), restreamers excepted
+	var victims, replaced []string
 	if len(same) >= l.Max {
-		sort.Slice(same, func(i, j int) bool { return same[i].started.Before(same[j].started) })
+		rank := func(c *conn) int {
+			o := localOpen[c.id]
+			switch {
+			case o != nil && anyStr(o["ip"]) == ip && anyStr(o["ua"]) == ua:
+				return 0
+			case o != nil && anyStr(o["ip"]) == ip:
+				return 1
+			}
+			return 2
+		}
+		sort.Slice(same, func(i, j int) bool {
+			if ri, rj := rank(same[i]), rank(same[j]); ri != rj {
+				return ri < rj
+			}
+			return same[i].started.Before(same[j].started)
+		})
 		for _, c := range same[:len(same)-l.Max+1] {
-			victims = append(victims, c.id)
+			if !l.Rs && rank(c) != 0 {
+				replaced = append(replaced, c.id)
+			} else {
+				victims = append(victims, c.id)
+			}
 		}
 	}
 	cc, _ := geo(ip)
@@ -372,6 +397,7 @@ func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, 
 	localOpen[cid] = o
 	connMu.Unlock()
 	closeConns(victims)
+	replaceConns(replaced)
 	wsSend(o)
 	return nil
 }

@@ -53,7 +53,7 @@ func TestLocalForcedCountry(t *testing.T) {
 		repMu.Lock()
 		line.FC, line.Max = fc, max
 		repMu.Unlock()
-		res, err, decided := localAuthorize("cc1", "pw", "live", 7, ip, "VLC/3", "sub")
+		res, err, decided := localAuthorize("cc1", "pw", "live", 7, ip, "VLC/3", "sub", 0)
 		got := "allowed"
 		if err != nil {
 			got = err.Error()

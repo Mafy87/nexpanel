@@ -3,6 +3,35 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.3
+
+### Added
+- **Status cards instead of the status videos**: Settings > Status videos, each status (channel offline, line
+  disabled or banned, subscription expired, expiring soon, too many connections) shows a card (title, message, style,
+  with a preview) or the video. A new installation starts with the cards and default words the admin can change; an
+  update keeps the videos until the admin chooses the cards (the Too many connections card of 1.6.2 is kept as
+  written). With load balancers, they show the cards, never the main server.
+- **Bouquets: move several items at once**. In a bouquet's "In this bouquet" list, select items (click, Shift+click
+  for a range, or search then Select all) and move them together: to the top, to the bottom, up, down, to a position,
+  or by dragging one of them; or remove them.
+- **XAccel stream API: the source's refusal**. `/xaapi/stream/stats` gives `source_error` (`401` / `403` while the
+  channel's source refuses it: an expired address or token, MPEG-TS, HLS and DASH) and `source_error_since`, a few
+  seconds after it starts, often while the channel still plays from its buffer. Scripts that renew addresses can send
+  the new one at once instead of waiting for the channel to go down.
+
+### Fixed
+- **Max connections at one address**: two devices at the same address watching the same channel counted as one
+  connection, so a one-connection line played on both. A connection is now the line + address + app + content, like XC
+  VM (and each MPEG-TS stream, so two identical devices on one channel are two connections too).
+- **Too many connections: the device closed by another device sees why**. On a full line the newest connection still
+  wins at once and closes the oldest (XC VM). When the admin chose the "Too many connections" card, the device closed
+  for another device first sees it on its own picture for 10 seconds (MPEG-TS and HLS, H.264 channels), then its
+  connection closes: a player that does not come back stays on the card instead of a frozen picture. Coming back, it
+  is a new connection and wins, as in XC VM. The same device changing channel, restreamer lines, or no card set:
+  closed at once as before.
+- **Load balancers closed the wrong connection on a full line**: the oldest of the line instead of the same device
+  first (same app and address, then same address), as the main server does.
+
 ## 1.6.2
 
 ### Added

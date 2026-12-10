@@ -23,6 +23,7 @@ type conn struct {
 	killed  bool
 	kicked  bool
 	moved   bool // served by the other engine since a handover: neither alive nor closed here
+	leaving bool // closed for another device of its line: its card first, then closed (replaceConns), not counted
 	started time.Time
 	rs      bool                    // restreamer line
 	card    atomic.Pointer[cardJob] // announcement card waiting for this viewer (card.go)
@@ -175,7 +176,11 @@ func closeConns(ids []string) {
 func closeConnsLocal(ids []string) {
 	connMu.Lock()
 	for _, id := range ids {
-		if c, ok := conns[id]; ok && !c.killed {
+		c, ok := conns[id]
+		if ok && c.leaving {
+			continue // closes after its card (replaceConns)
+		}
+		if ok && !c.killed {
 			c.killed = true
 			close(c.kill)
 		}
@@ -189,7 +194,7 @@ func closeConnsLocal(ids []string) {
 // engineVersion: the engine's own version, raised only when the engine code changes (an update that does not change
 // the engine leaves it running, channels stay on their sources). engineBuild: hash of the engine sources, set by the
 // release build (-ldflags "-X main.engineBuild=..."): the panel compares it to know whether an engine must be replaced.
-var engineVersion = "1.6.2"
+var engineVersion = "1.6.3"
 var engineBuild = "dev"
 
 var cpuPrev [2]uint64

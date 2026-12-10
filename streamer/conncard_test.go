@@ -56,7 +56,7 @@ func TestNexStatusSigned(t *testing.T) {
 	defer setKey(old)
 	setMu.Lock()
 	keep := set
-	set.ConnCard = connCardDef{On: true, Title: "In use", Body: "Already playing on another device", Style: "night"}
+	set.Cards = map[string]cardDef{"connections": {On: true, Title: "In use", Body: "Already playing on another device", Style: "night"}}
 	setMu.Unlock()
 	defer func() { setMu.Lock(); set = keep; setMu.Unlock() }()
 	ok := nexStatusTok("qa-lb-key", map[string]any{"k": "connections", "e": time.Now().Unix() + 60})
@@ -87,16 +87,52 @@ func TestNexStatusSigned(t *testing.T) {
 		}
 	}
 	// one card for everybody, made once per text; a server without viewers (the main of a cluster) keeps none
-	a, ka := connCard()
-	b, kb := connCard()
+	a, ka := statusCard("connections")
+	b, kb := statusCard("connections")
 	if a == nil || a != b || ka != kb {
 		t.Fatal("the card is made again for the next viewer")
 	}
-	connCardTick()
-	connCardMu.Lock()
-	kept := connCardC != nil
-	connCardMu.Unlock()
+	statusCardsTick()
+	statusCardMu.Lock()
+	kept := statusCards["connections"].c != nil
+	statusCardMu.Unlock()
 	if kept != (connCount() > 0) {
 		t.Fatalf("card kept %v with %d viewers", kept, connCount())
+	}
+}
+
+// every status can show the admin's card instead of the video: the playlist points at the card, its segment is the card,
+// a status left on the video keeps the video
+func TestStatusCards(t *testing.T) {
+	setMu.Lock()
+	keep := set
+	set.Videos = map[string]bool{}
+	set.Cards = map[string]cardDef{"offline": {On: true, Title: "This channel is unavailable", Body: "Back soon", Style: "night"},
+		"expired": {On: true, Title: "Your subscription has expired", Body: "Renew it", Style: "alert"}}
+	setMu.Unlock()
+	defer func() { setMu.Lock(); set = keep; setMu.Unlock() }()
+	for _, k := range videoKinds {
+		w := httptest.NewRecorder()
+		if !serveVideo(w, httptest.NewRequest("GET", "/live/a/b/1.m3u8", nil), k, "m3u8") {
+			t.Fatalf("%s: nothing played", k)
+		}
+		card := strings.Contains(w.Body.String(), "/nexvideo/"+k+".ts?c=")
+		if want := k == "offline" || k == "expired"; card != want {
+			t.Fatalf("%s: card %v, want %v", k, card, want)
+		}
+		seg := strings.Fields(w.Body.String()[strings.Index(w.Body.String(), "/nexvideo/"):])[0]
+		fw := httptest.NewRecorder()
+		serveVideoFile(fw, httptest.NewRequest("GET", seg, nil), k+".ts")
+		c, _ := statusCard(k)
+		if fw.Code != 200 || (card && fw.Body.Len() != len(c.data)) || (!card && fw.Body.Len() != len(statusVideo(k).data)) {
+			t.Fatalf("%s segment: %d, %d bytes", k, fw.Code, fw.Body.Len())
+		}
+	}
+	// a status the admin turned off: nothing, card or not
+	setMu.Lock()
+	set.Videos = map[string]bool{"offline": false}
+	setMu.Unlock()
+	if serveVideo(httptest.NewRecorder(), httptest.NewRequest("GET", "/live/a/b/1.ts", nil), "offline", "ts") {
+		t.Fatal("offline turned off but played")
 	}
 }

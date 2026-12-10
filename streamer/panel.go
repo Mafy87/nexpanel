@@ -127,7 +127,8 @@ type AuthResult struct {
 	NoCache     bool      `json:"no_cache"`
 	Direct      string    `json:"direct"` // direct source: the player goes to the source URL itself
 	RedirectTLS string    `json:"redirect_tls"`
-	Close       []string  `json:"close"` // older connections of the line replaced by this one (zapping on a full line)
+	Close       []string  `json:"close"`   // older connections of the line replaced by this one (zapping on a full line)
+	Replace     []string  `json:"replace"` // the ones of another device: closed after their card (replaceConns)
 	Restreamer  bool      `json:"restreamer,omitempty"`
 	Preview     bool      `json:"preview,omitempty"` // the panel's quick preview (a web browser plays it)
 	Renew       *renewReq `json:"renew,omitempty"`   // subscription ending soon: the reseller's renewal card (renewal.go)
@@ -218,32 +219,37 @@ var (
 )
 
 func authorize(user, pass, typ string, id int64, ip, ua, fmtx string, via int64) (*AuthResult, error) {
-	res, err := authorize1(user, pass, typ, id, ip, ua, fmtx, via)
+	return authorizeSlot(user, pass, typ, id, ip, ua, fmtx, via, 0)
+}
+
+// slot: a device's second live MPEG-TS stream of the same channel is its own connection (tsSlotTake)
+func authorizeSlot(user, pass, typ string, id int64, ip, ua, fmtx string, via int64, slot int) (*AuthResult, error) {
+	res, err := authorize1(user, pass, typ, id, ip, ua, fmtx, via, slot)
 	if err == nil && res != nil && res.Restreamer {
 		noteRestreamer(ip)
 	}
 	return res, err
 }
 
-func authorize1(user, pass, typ string, id int64, ip, ua, fmtx string, via int64) (*AuthResult, error) {
+func authorize1(user, pass, typ string, id int64, ip, ua, fmtx string, via int64, slot int) (*AuthResult, error) {
 	// load balancer: decided on the local copy (no round trip to the main server); the panel is asked only for what
 	// the copy cannot settle, and while it is unreachable the local answer stands
 	// a server behind proxies sends a direct viewer to the panel, which hands out one of its proxies (anti-block: only the
 	// viewers of the countries its proxies take, and the lines forced through a proxy)
 	if isLB && (via != 0 || (!hiddenFor(ip) && !forcedProxy(user))) {
-		res, err, ok := localAuthorize(user, pass, typ, id, ip, ua, fmtx)
+		res, err, ok := localAuthorize(user, pass, typ, id, ip, ua, fmtx, slot)
 		if ok {
 			return res, err
 		}
 		if !wsUp.Load() {
-			return askPanelBriefly(user, pass, typ, id, ip, ua, fmtx, via, err)
+			return askPanelBriefly(user, pass, typ, id, ip, ua, fmtx, via, slot, err)
 		}
 	}
-	return remoteAuthorize(user, pass, typ, id, ip, ua, fmtx, via)
+	return remoteAuthorize(user, pass, typ, id, ip, ua, fmtx, via, slot)
 }
 
-func remoteAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, via int64) (*AuthResult, error) {
-	k := strings.Join([]string{user, pass, typ, fmt.Sprint(id), ip, fmtx, fmt.Sprint(via)}, "|")
+func remoteAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, via int64, slot int) (*AuthResult, error) {
+	k := strings.Join([]string{user, pass, typ, fmt.Sprint(id), ip, ua, fmtx, fmt.Sprint(via), strconv.Itoa(slot)}, "|")
 	authMu.Lock()
 	if e, ok := authCache[k]; ok && time.Now().Before(e.exp) {
 		authMu.Unlock()
@@ -257,7 +263,7 @@ func remoteAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, via 
 	var res AuthResult
 	cc, _ := geo(ip)
 	asn, isp := geoISP(ip)
-	body := map[string]any{"user": user, "pass": pass, "type": typ, "id": id, "ip": ip, "ua": ua, "fmt": fmtx, "node": nodeID, "cc": cc, "via": via, "asn": asn, "isp": isp, "net": netKind(asn)}
+	body := map[string]any{"user": user, "pass": pass, "type": typ, "id": id, "ip": ip, "ua": ua, "fmt": fmtx, "node": nodeID, "cc": cc, "via": via, "asn": asn, "isp": isp, "net": netKind(asn), "slot": slot}
 	err := panelPost("/internal/authorize", body, &res)
 	// the panel restarts (update): the viewer waits a few seconds instead of an error
 	for end := time.Now().Add(12 * time.Second); panelDown(err) && time.Now().Before(end); {
@@ -270,6 +276,7 @@ func remoteAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, via 
 	if len(res.Close) > 0 {
 		closeConns(res.Close)
 	}
+	replaceConns(res.Replace)
 	// a viewer sent to another server reconnects through here when that server fails: a short memory, emptied at once
 	// when the panel reports a server out of rotation (lb_down), so it is never sent back to a dead load balancer
 	ttl := 20 * time.Second
@@ -334,7 +341,7 @@ func authFail(w http.ResponseWriter, r *http.Request, err error, fmtx string) {
 			http.Redirect(w, r, base+"/nexstatus/"+he.status+"."+fmtx, http.StatusFound)
 			return
 		}
-		if serveStatus(w, r, k, fmtx) {
+		if serveVideo(w, r, k, fmtx) {
 			return
 		}
 	}
@@ -435,10 +442,10 @@ type Settings struct {
 	WafTrusted     string `json:"waf_trusted"`
 	WafSoft        string `json:"waf_soft"` // IPs an admin signed in from: checked and logged, never blocked
 	// status videos: which are on, and the version of the admin's own clips
-	Videos   map[string]bool  `json:"status_videos"`
-	ConnCard connCardDef      `json:"conn_card"`
-	Brand    string           `json:"service_name"`
-	VideoVer map[string]int64 `json:"status_video_ver"`
+	Videos   map[string]bool    `json:"status_videos"`
+	Cards    map[string]cardDef `json:"status_cards"` // the admin's card instead of the video, per status
+	Brand    string             `json:"service_name"`
+	VideoVer map[string]int64   `json:"status_video_ver"`
 	// restreamer lines: several IPs, no anti-flood, no auto-kick, their own prebuffer
 	RsMultiIP   bool             `json:"restreamer_multi_ip"`
 	RsNoFlood   bool             `json:"restreamer_no_flood"`
@@ -531,7 +538,7 @@ func applySettings(s Settings) {
 		set.SSHBfWindow, set.SSHPermTries = max(60, s.SSHBfWindow), max(0, s.SSHPermTries)
 		set.Timezone = s.Timezone
 		set.Videos = s.Videos
-		set.ConnCard, set.Brand = s.ConnCard, s.Brand
+		set.Cards, set.Brand = s.Cards, s.Brand
 		if fmt.Sprint(set.VideoVer) != fmt.Sprint(s.VideoVer) {
 			set.VideoVer = s.VideoVer
 			go syncClips(s.VideoVer)
@@ -752,7 +759,7 @@ var panelDownUntil atomic.Int64
 
 // link down: the panel may still answer over HTTP (just added line, content of another server); wait 3 s at most,
 // and after a failure use the local answer for 15 s without asking
-func askPanelBriefly(user, pass, typ string, id int64, ip, ua, fmtx string, via int64, local error) (*AuthResult, error) {
+func askPanelBriefly(user, pass, typ string, id int64, ip, ua, fmtx string, via int64, slot int, local error) (*AuthResult, error) {
 	if time.Now().Unix() < panelDownUntil.Load() {
 		return nil, local
 	}
@@ -762,7 +769,7 @@ func askPanelBriefly(user, pass, typ string, id int64, ip, ua, fmtx string, via 
 	}
 	ch := make(chan out, 1)
 	go func() {
-		r, e := remoteAuthorize(user, pass, typ, id, ip, ua, fmtx, via)
+		r, e := remoteAuthorize(user, pass, typ, id, ip, ua, fmtx, via, slot)
 		ch <- out{r, e}
 	}()
 	select {

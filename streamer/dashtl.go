@@ -661,8 +661,10 @@ func (d *dashSession) start(u, rng string, budget, slow, playIn time.Duration) *
 		if err == nil {
 			d.st.segOK.Add(1)
 			d.st.bytesIn.Add(int64(len(data)))
+			d.srcRefused.clear()
 		} else if d.ctx.Err() == nil && !dropped {
 			d.st.segFailed.Add(1)
+			d.srcRefused.note(err)
 		}
 		if dropped {
 			d.mu.Lock()
@@ -1422,7 +1424,7 @@ func (h *Hub) pullDASH(ctx context.Context, src, at string, c *Content, onData f
 	if at != src {
 		ds.mpdAt = at
 	}
-	ds.ctx, ds.onKID = ctx, h.noteKID
+	ds.ctx, ds.onKID, ds.srcRefused = ctx, h.noteKID, &h.refused
 	if h.dinitSrc == src {
 		maps.Copy(ds.inits, h.dinits) // a reconnect: the inits already had are not asked again
 		if c.Tracks.Adaptive {

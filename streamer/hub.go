@@ -101,6 +101,7 @@ type Hub struct {
 	backupAt   time.Time // since when it plays a backup source (zero on source 1), for the Live streams badge
 	tries      int
 	lastErr    string
+	refused    refusal             // the source refuses the channel (401 / 403) since when, for the scripts that renew its address
 	lastHard   bool                // the last failure was a clear refusal (401, 403, 404, 410, refused, unknown domain)
 	lastKind   string              // refused | gone | unreachable | no_key (see failKind), "" for other failures
 	failFrom   time.Time           // first failure since the channel last played
@@ -452,6 +453,9 @@ func (h *Hub) stats(hls int) map[string]any {
 		m["logo"] = lp.info()
 	}
 	mem := map[string]int64{"ring": int64(cap(h.buf)), "hls": h.seg.bytes()}
+	if r := h.refused.stat(); r != nil {
+		m["refused"] = r
+	}
 	if a := h.habr.Load(); a != nil {
 		if s := a.stats(h.cfg.Tracks.Adaptive); s != nil {
 			m["adaptive"] = s
@@ -1033,7 +1037,9 @@ func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return newStatusErr(resp)
+		e := newStatusErr(resp)
+		h.refused.note(e)
+		return e
 	}
 	if err := npStatus(resp); err != nil {
 		return err
@@ -1059,6 +1065,7 @@ func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) e
 		h.kind.Store("audio")
 		return h.pullAudio(rctx, cancel, br, codec, onData)
 	}
+	h.refused.clear()
 	h.kind.Store("ts")
 	return h.copyTS(rctx, cancel, br, onData)
 }
@@ -1192,7 +1199,9 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != 200 {
-			return nil, "", newStatusErr(resp)
+			e := newStatusErr(resp)
+			h.refused.note(e)
+			return nil, "", e
 		}
 		if err := npStatus(resp); err != nil {
 			return nil, "", err
@@ -1409,6 +1418,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 				}
 				continue
 			}
+			h.refused.clear()
 			switch s.method {
 			case "", "NONE":
 			case "AES-128":

@@ -169,7 +169,7 @@ type syncMsg struct {
 	D    json.RawMessage `json:"d"`
 	IP   string          `json:"ip"`
 	TTL  int64           `json:"ttl"`
-	Why  string          `json:"why"`
+	Why  string          `json:"why"` // ban: its reason; kill: "replaced" (by another device of the line: its card first)
 }
 
 // applyRows: upsert rows of one kind; returns lines whose viewers must stop (password changed, disabled, expired)
@@ -322,7 +322,7 @@ func deny(code int, msg string) *httpErr { return &httpErr{code: code, msg: msg}
 
 // localAuthorize: decided=true when the local copy settles it (allowed, or refused for a reason the copy cannot have wrong);
 // otherwise err is the local answer to use only if the panel cannot be asked.
-func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res *AuthResult, err error, decided bool) {
+func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, slot int) (res *AuthResult, err error, decided bool) {
 	if isBanned(ip) {
 		return nil, deny(403, "ip blocked"), true
 	}
@@ -393,7 +393,7 @@ func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res 
 	if clip {
 		return nil, deny(403, "line expiring soon"), true
 	}
-	cid := connID(l.ID, ip, typ, id)
+	cid := connID(l.ID, ip, typ, id, ua, slot)
 	if offlineRefused(s, cid) {
 		return nil, deny(503, "main server unreachable"), true
 	}
@@ -538,8 +538,14 @@ func expiringNow(l *rLine, typ, fmtx string, s *Settings) (*renewReq, bool) {
 	return nil, true
 }
 
-func connID(lid int64, ip, typ string, id int64) string {
-	h := sha1.Sum([]byte(fmt.Sprintf("%d|%s|%s|%d", lid, ip, typ, id)))
+// one viewer = line + address + app + content, like XC VM (two devices at one address are two screens); a device's
+// second live MPEG-TS stream of the same channel has its slot (as np_lines:conn_id)
+func connID(lid int64, ip, typ string, id int64, ua string, slot int) string {
+	k := fmt.Sprintf("%d|%s|%s|%d|%s", lid, ip, typ, id, ua)
+	if slot > 0 {
+		k += "|" + strconv.Itoa(slot)
+	}
+	h := sha1.Sum([]byte(k))
 	return hex.EncodeToString(h[:])
 }
 

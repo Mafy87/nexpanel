@@ -14,7 +14,8 @@ import (
 	"time"
 )
 
-// status videos shown instead of a channel, like XUI: offline channel, banned line, expired line, expiring soon, too many connections
+// status videos shown instead of a channel, like XUI: offline channel, banned line, expired line, expiring soon, too many
+// connections; each one can be the admin's card instead (conncard.go)
 
 //go:embed videos/*.ts
 var defVideos embed.FS
@@ -81,11 +82,23 @@ func serveVideo(w http.ResponseWriter, r *http.Request, kind, fmtx string) bool 
 
 // serveVideoUntil: the looping TS clip stops once back() is true (checked every half second)
 func serveVideoUntil(w http.ResponseWriter, r *http.Request, kind, fmtx string, back func() bool) bool {
-	c := statusVideo(kind)
+	c, seg := statusClip(kind)
 	if c == nil {
 		return false
 	}
-	return serveClip(w, r, kind, c, "/nexvideo/"+kind+".ts", fmtx, back)
+	return serveClip(w, r, kind, c, seg, fmtx, back)
+}
+
+// statusClip: what a status shows, the admin's card or the video (nil when he turned it off), and its HLS segment
+func statusClip(kind string) (*clip, string) {
+	v := statusVideo(kind)
+	if v == nil {
+		return nil, ""
+	}
+	if c, key := statusCard(kind); c != nil {
+		return c, "/nexvideo/" + kind + ".ts?c=" + key
+	}
+	return v, "/nexvideo/" + kind + ".ts"
 }
 
 // serveClip plays c (HLS: its segment at seg, a looping TS stream, or once for movies)
@@ -140,8 +153,10 @@ func serveClip(w http.ResponseWriter, r *http.Request, kind string, c *clip, seg
 
 func serveVideoFile(w http.ResponseWriter, r *http.Request, name string) {
 	c := statusVideo(strings.TrimSuffix(name, ".ts"))
-	if r.URL.Query().Get("c") != "" && name == "connections.ts" && cfg().ConnCard.On && c != nil {
-		c, _ = connCard()
+	if r.URL.Query().Get("c") != "" && c != nil {
+		if k, _ := statusCard(strings.TrimSuffix(name, ".ts")); k != nil {
+			c = k
+		}
 	}
 	if c == nil || !strings.HasSuffix(name, ".ts") {
 		http.NotFound(w, nil)

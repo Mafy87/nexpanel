@@ -504,37 +504,38 @@ func firstNonEmpty(a ...string) string {
 // ---- session: MPD state + init/segment cache, shared by the TS pull and the HLS output ----
 
 type dashSession struct {
-	mu       sync.Mutex
-	cpu      atomic.Int64    // ns spent decrypting / parsing its segments (the channel's CPU, Hub.meter)
-	ctx      context.Context // the pull: downloads started ahead or by HLS viewers stop with it
-	url      string
-	c        Content
-	vq       atomic.Pointer[string] // video quality changed while playing (setVideo)
-	keys     *keySet
-	doc      *mpdDoc
-	reps     []*dashRep   // last period
-	periods  []dashPeriod // every period, in order
-	fetched  time.Time
-	live     bool
-	clockOff time.Duration // source clock minus local clock (UTCTiming of the MPD, else HTTP Date of the manifest)
-	docSum   uint64        // hash of the manifest body d.doc was parsed from
-	utcAt    time.Time     // UTCTiming last read (refresh goroutine only)
-	utcOff   time.Duration
-	utcOK    bool
-	mpdAt    string        // where the source redirected the manifest: asked there at the next refreshes (refresh goroutine only)
-	gen      int           // one per manifest refresh
-	upd      chan struct{} // closed at each refresh
-	lines    map[string][]piece
-	linesGen int
-	edge     float64 // last media time listed (s) and when it last moved
-	edgeAt   time.Time
-	inits    map[string]*initEntry
-	cache    map[string]*segEntry
-	sidx     map[string][]dashSeg
-	onKID    func(kid [16]byte, track string)
-	played   atomic.Bool   // a segment played: refused / missing segments are asked again (late CDN edge, token turn)
-	slots    chan struct{} // downloads in flight for this channel
-	uslots   chan struct{} // 2 more for segments a player waits for, when the buffer health manager steers (bhMode "on")
+	mu         sync.Mutex
+	cpu        atomic.Int64    // ns spent decrypting / parsing its segments (the channel's CPU, Hub.meter)
+	srcRefused *refusal        // the channel's (Hub.refused)
+	ctx        context.Context // the pull: downloads started ahead or by HLS viewers stop with it
+	url        string
+	c          Content
+	vq         atomic.Pointer[string] // video quality changed while playing (setVideo)
+	keys       *keySet
+	doc        *mpdDoc
+	reps       []*dashRep   // last period
+	periods    []dashPeriod // every period, in order
+	fetched    time.Time
+	live       bool
+	clockOff   time.Duration // source clock minus local clock (UTCTiming of the MPD, else HTTP Date of the manifest)
+	docSum     uint64        // hash of the manifest body d.doc was parsed from
+	utcAt      time.Time     // UTCTiming last read (refresh goroutine only)
+	utcOff     time.Duration
+	utcOK      bool
+	mpdAt      string        // where the source redirected the manifest: asked there at the next refreshes (refresh goroutine only)
+	gen        int           // one per manifest refresh
+	upd        chan struct{} // closed at each refresh
+	lines      map[string][]piece
+	linesGen   int
+	edge       float64 // last media time listed (s) and when it last moved
+	edgeAt     time.Time
+	inits      map[string]*initEntry
+	cache      map[string]*segEntry
+	sidx       map[string][]dashSeg
+	onKID      func(kid [16]byte, track string)
+	played     atomic.Bool   // a segment played: refused / missing segments are asked again (late CDN edge, token turn)
+	slots      chan struct{} // downloads in flight for this channel
+	uslots     chan struct{} // 2 more for segments a player waits for, when the buffer health manager steers (bhMode "on")
 	// duplicate downloads (dashtl.go hedged): bytes saved up for them, one in flight
 	hedgeMu    sync.Mutex
 	hedgeBytes int64
@@ -698,7 +699,7 @@ func (e *segEntry) dead() error {
 }
 
 func newDashSession(u string, c Content) *dashSession {
-	return &dashSession{ctx: context.Background(), url: u, c: c, keys: parseKeys(c.DRMKeys), upd: make(chan struct{}), lines: map[string][]piece{}, slots: make(chan struct{}, 8), uslots: make(chan struct{}, 2), hedgeBytes: hedgeStart,
+	return &dashSession{ctx: context.Background(), url: u, c: c, keys: parseKeys(c.DRMKeys), srcRefused: &refusal{}, upd: make(chan struct{}), lines: map[string][]piece{}, slots: make(chan struct{}, 8), uslots: make(chan struct{}, 2), hedgeBytes: hedgeStart,
 		inits: map[string]*initEntry{}, cache: map[string]*segEntry{}, sidx: map[string][]dashSeg{}, rend: map[string]*rendEntry{}}
 }
 
@@ -788,6 +789,7 @@ func (d *dashSession) loadSidx(ctx context.Context, r *dashRep) {
 func (d *dashSession) refresh(ctx context.Context) error {
 	b, final, date, err := d.fetchManifest(ctx)
 	if err != nil {
+		d.srcRefused.note(err)
 		return fmt.Errorf("manifest: %w", err)
 	}
 	// an unchanged manifest is not parsed again (big SSAI manifests: XML is most of the refresh cost); its

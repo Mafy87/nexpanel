@@ -1,4 +1,4 @@
-# Announcement Cards, Renewal Cards and the Too many connections card (beta)
+# Announcement Cards, Renewal Cards and the status cards (beta)
 
 Both show a picture over the live channel for a few seconds, then the channel comes back live. The picture is
 drawn by the streaming server from text (Go fonts, accents included): there is no FFmpeg and no transcoding of
@@ -92,14 +92,37 @@ Test servers (16 cores), one 720p H.264 channel at 1.5 Mb/s, 100 viewers at the 
 - An announcement picture: drawn in a few milliseconds, encoded once per channel size (0.07 s for 720p, 0.16 s for
   1080p of one core).
 
-## Too many connections card
+## Status cards
 
-Settings > Status videos > **Too many connections** > **Show a card instead of the video**: a title, a message and a
-style (Night, Notice, Light) with a preview. Like the video, it is the same card for everybody, made once ahead (again
-when its text changes) on the servers with viewers. It is shown exactly where the video is, like XC VM's "connected"
-video: to the place refused by
-**One IP per line at a time** (Settings > Security) or when the line has no connection left. Without that option, a
-new connection closes the oldest one of the line, as in XC VM, and nothing is shown.
+Settings > Status videos: each status (**Channel offline**, **Line disabled or banned**, **Subscription expired**,
+**Subscription expiring soon**, **Too many connections**) shows a **Card** or a **Video**. A card is a title, a
+message and a style (Night, Notice, Light) with a preview. Like the video, it is the same card for everybody, made once
+ahead (again when its text changes) on the servers with viewers, and shown exactly where the video is.
+
+A new installation starts with the cards and these words, which the admin can change:
+
+| Status | Title | Message |
+|---|---|---|
+| Channel offline | This channel is unavailable right now | It will be back soon. Try another channel or come back in a few minutes. |
+| Line disabled or banned | This account is disabled | Contact your provider to get your access back. |
+| Subscription expired | Your subscription has expired | Contact your provider to renew it and watch again. |
+| Subscription expiring soon | Your subscription ends soon | Contact your provider to renew it and keep watching without a break. |
+| Too many connections | This account is already in use | This subscription is already playing on another device. Stop it there, then try again. |
+
+An update keeps the videos: the cards are ready with these words, the admin switches a status to **Card** when he
+wants (the Too many connections card of 1.6.2 stays as he wrote it). The switch at the left of a status still turns
+it off: the viewer then gets the error without a card or a video.
+
+### Too many connections
+
+Like XC VM's "connected" video, the card or video goes to the place refused by **One IP per line at a time**
+(Settings > Security) or when the line has no connection left.
+
+A line full of connections works as in XC VM: a new device closes the oldest connection of the line at once, even at
+the same address (each app or device counts: line + address + app, and each MPEG-TS stream). With the card chosen, the
+device closed for another one first sees the card on its own picture for 10 seconds (MPEG-TS and HLS, H.264 channels),
+then its connection closes, so a player that does not reconnect stays on the card. Coming back, it is a new connection
+and wins, as in XC VM. The same device changing channel and restreamer lines are closed at once.
 
 The card is a 10 s picture with silent sound, played like the video (MPEG-TS loop, HLS, once for a film). With load
 balancers, the main server sends the refused viewer to an online load balancer (a signed address, valid 15 min) that

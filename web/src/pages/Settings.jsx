@@ -340,28 +340,24 @@ function BlockedIps() {
 }
 
 const VIDEO_KINDS = [["offline", "Channel offline", "Shown when a channel cannot be played"], ["banned", "Line disabled or banned", "Shown to disabled or banned lines"],
-  ["expired", "Subscription expired", "Shown when the line has expired"], ["expiring", "Subscription expiring soon", "Played once a day during the last days of the subscription"], ["connections", "Too many connections", "Shown when all the line's connections are in use"]];
+  ["expired", "Subscription expired", "Shown when the line has expired"], ["expiring", "Subscription expiring soon", "Played once a day during the last days of the subscription"], ["connections", "Too many connections", "Shown when all the line's connections are in use, or to a device closed for a newer one"]];
 
-// Too many connections: the admin's card instead of the video (where XC VM shows its "connected" video)
-function ConnCard({ v, setV }) {
-  const c = v.conn_card || {};
-  const set = (k, x) => setV({ ...v, conn_card: { ...c, [k]: x } });
+// a status shows the admin's card (his words, the same for everybody, made once by the servers) or the video
+function StatusCard({ kind, v, setV }) {
+  const cards = v.status_cards || {};
+  const c = cards[kind] || {};
+  const set = (k, x) => setV({ ...v, status_cards: { ...cards, [kind]: { ...c, [k]: x } } });
   return (
-    <div className="w-full space-y-3 pl-12" data-testid="conn-card">
-      <Toggle checked={!!c.on} onChange={(x) => set("on", x)} label="Show a card instead of the video" testid="conn-card-toggle" />
-      {c.on && (
-        <div className="grid lg:grid-cols-2 gap-4">
-          <div className="space-y-3">
-            <Field label="Title"><Input value={c.title || ""} maxLength={120} onChange={(e) => set("title", e.target.value)} data-testid="conn-card-title" /></Field>
-            <Field label="Message" hint="The same card for every line, made once (like the video)">
-              <Textarea rows={4} value={c.body || ""} maxLength={600} onChange={(e) => set("body", e.target.value)} data-testid="conn-card-body" />
-            </Field>
-            <Field label="Style"><Select value={c.style || "alert"} onChange={(e) => set("style", e.target.value)} options={Object.entries(STYLES).map(([value, label]) => ({ value, label }))} data-testid="conn-card-style" /></Field>
-            <p className="text-[11px] text-slate-500">Shown like the video: to the place refused by "One IP per line at a time" or when the line has no connection left (MPEG-TS, HLS, movies). With load balancers, they show it, never the main server. Save settings to apply.</p>
-          </div>
-          <CardPreview value={{ title: c.title || "", body: c.body || "", style: c.style || "alert" }} />
-        </div>
-      )}
+    <div className="w-full grid lg:grid-cols-2 gap-4 pl-12" data-testid={`status-card-${kind}`}>
+      <div className="space-y-3">
+        <Field label="Title"><Input value={c.title || ""} maxLength={120} onChange={(e) => set("title", e.target.value)} data-testid={`status-card-title-${kind}`} /></Field>
+        <Field label="Message" hint="The same card for every line, made once (like the video)">
+          <Textarea rows={4} value={c.body || ""} maxLength={600} onChange={(e) => set("body", e.target.value)} data-testid={`status-card-body-${kind}`} />
+        </Field>
+        <Field label="Style"><Select value={c.style || "alert"} onChange={(e) => set("style", e.target.value)} options={Object.entries(STYLES).map(([value, label]) => ({ value, label }))} data-testid={`status-card-style-${kind}`} /></Field>
+        {kind === "connections" && <p className="text-[11px] text-slate-500" data-testid="status-card-connections-hint">Shown like the video: to the place refused by "One IP per line at a time", or on its own picture for 10 s to a device closed for another device of its full line (the newest connection wins), or when the line has no connection left (MPEG-TS, HLS, movies).</p>}
+      </div>
+      <CardPreview value={{ title: c.title || "", body: c.body || "", style: c.style || "alert" }} />
     </div>
   );
 }
@@ -373,6 +369,7 @@ function StatusVideos({ v, setV }) {
   const load = () => api("/admin/videos").then(setList).catch((e) => toast(e.message, "err"));
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const on = v.status_videos || {};
+  const cards = v.status_cards || {};
   const upload = async (k, file) => {
     if (!file) return;
     setBusy(k);
@@ -395,24 +392,27 @@ function StatusVideos({ v, setV }) {
   return (
     <Card className="p-5 space-y-4" data-testid="status-videos-card">
       <div>
-        <h2 className="font-mono text-sm font-semibold">Status videos</h2>
-        <p className="text-xs text-slate-400 mt-1">Played instead of an error. Replace with your own MPEG-TS (.ts) file, max 50 MB, 10–30 seconds recommended. Save settings after changing a switch.</p>
+        <h2 className="font-mono text-sm font-semibold">Status cards & videos</h2>
+        <p className="text-xs text-slate-400 mt-1">Played instead of an error: a card with your words or a video. With load balancers, they show them, never the main server. A video can be your own MPEG-TS (.ts) file, max 50 MB, 10–30 seconds recommended. Save settings to apply a switch or a card.</p>
       </div>
       {VIDEO_KINDS.map(([k, label, hint]) => {
         const it = list.find((x) => x.kind === k) || {};
+        const isCard = !!(cards[k] || {}).on;
+        const show = (x) => setV({ ...v, status_cards: { ...cards, [k]: { ...(cards[k] || {}), on: x === "card" } } });
         return (
           <div key={k} className="flex flex-wrap items-center gap-3 py-3 border-t border-white/5" data-testid={`status-video-${k}`}>
             <Toggle checked={on[k] !== false} onChange={(x) => setV({ ...v, status_videos: { ...on, [k]: x } })} testid={`status-video-toggle-${k}`} />
-            <div className="min-w-[220px]"><div className="text-sm">{label}</div><div className="text-[11px] text-slate-500">{hint}</div></div>
-            <span className="text-[11px] font-mono text-slate-400" data-testid={`status-video-source-${k}`}>{it.custom ? `Your video · ${fmt.bytes(it.size)}` : "NexPanel video"}</span>
-            <div className="ml-auto flex gap-2">
+            <div className="w-80 shrink-0"><div className="text-sm">{label}</div><div className="text-[11px] text-slate-500">{hint}</div></div>
+            <Tabs testid={`status-show-${k}`} value={isCard ? "card" : "video"} onChange={show} tabs={[["card", "Card", Tv2], ["video", "Video", Film]]} />
+            <span className="text-[11px] font-mono text-slate-400" data-testid={`status-video-source-${k}`}>{isCard ? "Your card" : it.custom ? `Your video · ${fmt.bytes(it.size)}` : "NexPanel video"}</span>
+            {!isCard && <div className="ml-auto flex gap-2">
               <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs bg-slate-800 hover:bg-slate-700 cursor-pointer" data-testid={`status-video-upload-${k}`}>
                 <Upload className="w-3.5 h-3.5" />{busy === k ? "Uploading…" : "Replace"}
                 <input type="file" accept=".ts,video/mp2t" className="hidden" disabled={!!busy} onChange={(e) => { upload(k, e.target.files[0]); e.target.value = ""; }} data-testid={`status-video-file-${k}`} />
               </label>
               {it.custom && <IconBtn icon={RotateCcw} title="Use the NexPanel video" onClick={() => reset(k)} data-testid={`status-video-reset-${k}`} />}
-            </div>
-            {k === "connections" && <ConnCard v={v} setV={setV} />}
+            </div>}
+            {isCard && <StatusCard kind={k} v={v} setV={setV} />}
           </div>
         );
       })}

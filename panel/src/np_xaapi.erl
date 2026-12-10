@@ -267,7 +267,13 @@ row(#{<<"id">> := Id, <<"name">> := Name, <<"sources">> := Src, <<"srv">> := Srv
     Live = St =:= <<"running">> orelse St =:= <<"starting">>,
     Up = case Live of true -> max(0, np_util:int(maps:get(<<"uptime">>, V, 0))); false -> 0 end,
     Srcs = case Src of L when is_list(L) -> L; _ -> [] end,
+    %% the source refusing the channel (HTTP 401 / 403: an expired address) since when, for the scripts that renew it
+    {RefCode, RefSince} = case maps:get(<<"refused">>, V, null) of
+                              #{<<"code">> := RC, <<"since">> := RS} -> {RC, RS};
+                              _ -> {null, null}
+                          end,
     #{<<"id">> => maps:get(Id, Rev, Id), <<"xc_id">> => Id, <<"name">> => Name, <<"status">> => St,
+      <<"source_error">> => RefCode, <<"source_error_since">> => RefSince,
       <<"bitrate">> => case Live of true -> round(num(maps:get(<<"bps">>, V, 0)) / 1000); false -> 0 end, <<"uptime">> => Up,
       <<"input_urls">> => Srcs, <<"url">> => case Srcs of [U | _] -> U; [] -> null end, <<"server_id">> => Srv, <<"time">> => Up,
       <<"speed">> => null, <<"pid">> => case Live of true -> 1; false -> 0 end, <<"xc_status">> => case St of <<"restarting">> -> 1; _ -> 0 end}.

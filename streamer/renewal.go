@@ -181,7 +181,7 @@ func renewalLoop() {
 // renewTick: a server without viewers (the main of a cluster) makes and keeps no card; a viewer arriving there still
 // gets his card, drawn for him
 func renewTick() {
-	connCardTick()
+	statusCardsTick()
 	renewSweep()
 	if connCount() == 0 {
 		renewMu.Lock()

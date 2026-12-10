@@ -70,12 +70,16 @@ typed(K, V, Cur) ->
                            _ -> "has a wrong value"
                        end).
 
-%% Status videos > Too many connections: the card shown instead of the video
-value(<<"conn_card">> = K, V) ->
-    is_boolean(maps:get(<<"on">>, V, false)) orelse bad(K, "on must be on or off"),
-    [is_binary(T) andalso string:length(T) =< Max orelse bad(K, Why)
-     || {F, Max, Why} <- [{<<"title">>, 120, "title: 120 characters at most"}, {<<"body">>, 600, "message: 600 characters at most"}], T <- [maps:get(F, V, <<>>)]],
-    lists:member(maps:get(<<"style">>, V, <<"alert">>), [<<"night">>, <<"alert">>, <<"light">>]) orelse bad(K, "has an unknown style");
+%% Status videos: per status, the card shown instead of the video
+value(<<"status_cards">> = K, Cards) ->
+    maps:foreach(fun(S, V) ->
+        lists:member(S, [<<"offline">>, <<"banned">>, <<"expired">>, <<"expiring">>, <<"connections">>]) orelse bad(K, ["unknown status ", S]),
+        is_map(V) orelse bad(K, [S, ": has a wrong value"]),
+        is_boolean(maps:get(<<"on">>, V, false)) orelse bad(K, [S, ": on must be on or off"]),
+        [is_binary(T) andalso string:length(T) =< Max orelse bad(K, [S, ": ", Why])
+         || {F, Max, Why} <- [{<<"title">>, 120, "title: 120 characters at most"}, {<<"body">>, 600, "message: 600 characters at most"}], T <- [maps:get(F, V, <<>>)]],
+        lists:member(maps:get(<<"style">>, V, <<"alert">>), [<<"night">>, <<"alert">>, <<"light">>]) orelse bad(K, [S, ": has an unknown style"])
+    end, Cards);
 value(K, V) when is_number(V) ->
     case maps:find(K, ?RANGES) of
         {ok, {Lo, Hi}} ->

@@ -65,6 +65,11 @@ otherwise); its bouquets and formats are given to the line, its credits are take
 - Status: `running` (online), `starting` (connecting), `restarting` (source down), `stopped`; `bitrate` in kb/s.
   While the panel has no fresh statistics from the channel's server (no heartbeat for "Mark a server offline after", or
   the first seconds after a panel restart), its channels show `starting`, never `stopped`.
+- `source_error`: `401` or `403` while the channel's source refuses it (an expired address or token: its manifest, its
+  playlist or its segments, MPEG-TS, HLS and DASH), `null` otherwise; `source_error_since`: since when (Unix time).
+  It shows up within seconds, often while the channel still plays from its buffer, and goes back to `null` once the
+  source gives again. A script renewing addresses can wait some seconds (not a short refusal, such as one ad) and then
+  send the new address with `dynamic-url?force=1`.
 - A ClearKey in the address, as XAccel takes it (`?decryption_key=KID:KEY`, or `drmkey=` / `clearkey=` / `license_key=`,
   several keys separated by commas), goes to the channel's keys and the address is saved without it. New addresses
   without a key (placeholder, relay, plain source) leave the channel without key.

@@ -427,3 +427,44 @@ func TestDashReconnectBridged(t *testing.T) {
 		t.Fatalf("%d pieces skipped", ds.st.skipped.Load())
 	}
 }
+
+// the source refusing its segments (an expired address: 401 / 403) shows in the channel's stats with since when, for
+// the scripts that renew the address (xaapi source_error); the next segment it gives clears it
+func TestDashRefusedShown(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-56 * time.Second), adFrom: 1e9, adTo: 1e9, hits: map[string]int{}}
+	var refuse atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refuse.Load() && r.URL.Path != "/live.mpd" {
+			http.Error(w, "expired", 401)
+			return
+		}
+		s.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	h := testHub()
+	testSettings(t, func(st *Settings) { st.DashDelay, st.Prebuffer, st.StallTimeout = 12, 4, 60 })
+	c := Content{ID: 1, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	go h.pullDASH(ctx, c.Sources[0], "", &c, func() {})
+	refused := func() map[string]int64 { m, _ := h.stats(0)["refused"].(map[string]int64); return m }
+	wait := func(what string, ok func() bool) {
+		for end := time.Now().Add(15 * time.Second); !ok(); time.Sleep(200 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: stats %v", what, h.stats(0)["refused"])
+			}
+		}
+	}
+	time.Sleep(6 * time.Second)
+	if refused() != nil {
+		t.Fatalf("refused while the source gives: %v", refused())
+	}
+	t0 := time.Now().Unix()
+	refuse.Store(true)
+	wait("refusal not shown", func() bool { r := refused(); return r != nil && r["code"] == 401 && r["since"] >= t0 })
+	refuse.Store(false)
+	wait("still shown once the source gives again", func() bool { return refused() == nil })
+}
