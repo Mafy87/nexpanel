@@ -1611,6 +1611,12 @@ logs(Kind, Req, Scope) ->
                                   "x.*, l.username, sv.name AS server_name, extract(epoch FROM x.ended_at - x.started_at)::bigint AS duration_s", "x.ended_at",
                                   "(l.username ILIKE ? OR x.ip ILIKE ? OR x.content_name ILIKE ? OR x.ua ILIKE ?)",
                                   [{<<"line_id">>, "x.line_id = ?::text::bigint"}, {<<"stream_id">>, "x.kind = 'live' AND x.content_id = ?::text::bigint"}, {<<"server_id">>, "x.node_id = ?::text::bigint"}]};
+            <<"clients">> -> {"client_logs x LEFT JOIN servers sv ON sv.id = x.server_id",
+                              "x.*, sv.name AS server_name, CASE WHEN x.kind IN ('live', 'timeshift') THEN (SELECT name FROM streams WHERE id = x.content_id) "
+                              "WHEN x.kind = 'movie' THEN (SELECT name FROM movies WHERE id = x.content_id) END AS content_name", "x.last_at",
+                              "(x.username ILIKE ? OR x.ip ILIKE ? OR x.url ILIKE ? OR x.ua ILIKE ? OR x.message ILIKE ?)",
+                              [{<<"reason">>, "x.reason = ?"}, {<<"kind">>, "x.kind = ?"}, {<<"line_id">>, "x.line_id = ?::text::bigint"},
+                               {<<"server_id">>, "x.server_id = ?::text::bigint"}, {<<"ip">>, "x.ip = ?"}]};
             _ -> {"credit_ledger x JOIN users u ON u.id = x.reseller_id", "x.*, u.username AS reseller", "x.created_at",
                   "(u.username ILIKE ? OR x.reason ILIKE ? OR x.delta::text ILIKE ?)",
                   [{<<"reseller_id">>, "x.reseller_id = ?::text::bigint"}]}

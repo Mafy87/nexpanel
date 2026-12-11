@@ -19,7 +19,7 @@ func serveVOD(w http.ResponseWriter, r *http.Request, kind, user, pass, idext st
 	}
 	res, err := authorize(user, pass, kind, id, clientIP(r), r.UserAgent(), "vod", viaOf(r))
 	if err != nil {
-		authFail(w, r, err, "vod")
+		authFail(w, r, authWho{user, pass, kind, id}, err, "vod")
 		return
 	}
 	if res.Redirect != "" {

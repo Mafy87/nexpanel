@@ -31,7 +31,7 @@ func serveTimeshift(w http.ResponseWriter, r *http.Request, user, pass, durS, st
 	}
 	res, err := authorize(user, pass, "timeshift", id, clientIP(r), r.UserAgent(), fmtx, viaOf(r))
 	if err != nil {
-		authFail(w, r, err, fmtx)
+		authFail(w, r, authWho{user, pass, "timeshift", id}, err, fmtx)
 		return
 	}
 	if res.Redirect != "" {

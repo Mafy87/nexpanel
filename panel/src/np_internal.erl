@@ -25,7 +25,9 @@
                       %% 1.2.100: Settings > Load balancing (XC VM cluster settings)
                       <<"lb_heartbeat_s">>, <<"lb_offline_admission">>, <<"lb_partition_tolerance_h">>,
                       %% 1.2.163: logo on the picture, CPU guards
-                      <<"logo_max_cores">>, <<"logo_max_height">>, <<"logo_cpu_stop_pct">>]).
+                      <<"logo_max_cores">>, <<"logo_max_height">>, <<"logo_cpu_stop_pct">>,
+                      %% 1.6.4: Logs > Client logs (0: the servers send no refused attempts)
+                      <<"keep_client_logs_days">>]).
 
 engine_keys() -> ?ENGINE_KEYS.
 
@@ -76,6 +78,11 @@ route([<<"internal">>, <<"authorize">>], Req, Node) ->
         {error, Code, Msg} -> np_util:err(R, Code, Msg);
         {error, Code, Msg, X} -> np_util:reply(R, Code, np_util:enc(X#{<<"error">> => Msg}))
     end;
+route([<<"internal">>, <<"client_logs">>], Req, Node) ->
+    {B, R} = np_util:body(Req),
+    Evs = maps:get(<<"events">>, B, []),
+    spawn(fun() -> np_clientlog:batch(Evs, Node) end),
+    np_util:ok(R, #{ok => true});
 route([<<"internal">>, <<"login_ok">>], Req, _Node) ->
     {B, R} = np_util:body(Req),
     np_util:ok(R, #{ok => np_lines:login_ok(B)});

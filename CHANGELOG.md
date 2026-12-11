@@ -3,6 +3,23 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.4
+
+### Added
+- **Logs > Client logs**, like XC VM's Client Logs (GitHub #14): each refused connection attempt of a line, on every
+  server: wrong username or password, line disabled or expired, IP / app / internet provider / country lock, VPN or
+  server addresses, too many connections, output format, content not in the line's bouquets... for streams (live,
+  catch-up, movies, series), the player API, playlists, the TV guide, MAG and Enigma2 boxes. Each entry has the reason,
+  the username and password tried, the full address asked for, the IP and its country, the app, the server, and how
+  many times it was tried (the same attempt within 2 minutes is one entry). Filters by reason, request, line, server
+  and dates, and a search. Settings > Logs > Keep client logs (days), 30 by default, 0 = not logged. Admins only.
+
+### Fixed
+- **Dashboard: every disk of a server** (GitHub #13): a server with storage mounted apart (a RAID or disk under /mnt,
+  a network share...) showed only its system disk. Its card now shows all its disks together, then each disk (path,
+  % used, used / size). Memory, system, container and snap filesystems, small boot partitions and the same disk
+  mounted twice are left out. The disk alert watches the fullest disk and names it.
+
 ## 1.6.3
 
 ### Added

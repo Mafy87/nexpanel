@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -213,11 +212,7 @@ var netPrev struct {
 
 // sysExtra: disk, network rates, uptime and load for the dashboard
 func sysExtra(st map[string]any) {
-	var fsst syscall.Statfs_t
-	if syscall.Statfs("/", &fsst) == nil {
-		total := fsst.Blocks * uint64(fsst.Bsize)
-		st["disk_total"], st["disk_used"] = total, total-fsst.Bavail*uint64(fsst.Bsize)
-	}
+	diskStats(st)
 	if b, err := os.ReadFile("/proc/uptime"); err == nil {
 		var up float64
 		if f := strings.Fields(string(b)); len(f) > 0 {

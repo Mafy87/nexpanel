@@ -257,6 +257,7 @@ const SECTIONS = {
       N("keep_stream_logs_days", "Keep stream logs (days)"),
       T("save_closed_connections", "Save connection history", "Each finished connection is kept in Logs > Connection history"),
       N("keep_connections_days", "Keep connection history (days)"),
+      N("keep_client_logs_days", "Keep client logs (days)", "Each refused connection attempt of a line in Logs > Client logs: wrong login, disabled or expired line, a lock, too many connections... with the username, password and address tried. 0 = not logged."),
       T("show_isps", "Log viewers' internet provider", "Country and internet provider of each viewer in Connections and Connection history"),
     ]],
   ]],

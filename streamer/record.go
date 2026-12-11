@@ -216,7 +216,7 @@ func serveSubtitle(w http.ResponseWriter, r *http.Request, user, pass, kind, id,
 	}
 	res, err := authorize(user, pass, kind, vid, clientIP(r), r.UserAgent(), "sub", viaOf(r))
 	if err != nil {
-		authFail(w, r, err, "")
+		authFail(w, r, authWho{user, pass, kind, vid}, err, "")
 		return
 	}
 	if res.Redirect != "" {

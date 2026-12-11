@@ -11,8 +11,8 @@ menu(Req0) ->
     case {np_util:sb(<<"disable_enigma2">>), np_xtream:line(P, Req)} of
         {true, _} -> reply(Req, 403, <<"E2_DISABLED">>);
         {_, undefined} -> reply(Req, 401, <<"INVALID_CREDENTIALS">>);
-        {_, #{<<"enabled">> := false}} -> reply(Req, 403, <<"BANNED">>);
-        {_, #{<<"valid">> := false}} -> reply(Req, 403, <<"EXPIRED">>);
+        {_, #{<<"enabled">> := false}} -> menu_refused(Req, P, <<"line disabled">>), reply(Req, 403, <<"BANNED">>);
+        {_, #{<<"valid">> := false}} -> menu_refused(Req, P, <<"line expired">>), reply(Req, 403, <<"EXPIRED">>);
         {_, L} ->
             put(np_e2_base, np_util:public_base(Req)),
             Base = <<(get(np_e2_base))/binary, "/">>,
@@ -108,6 +108,9 @@ cats(Kind, Table, Col, Next, Title, L, Base, Auth) ->
     xml(Title, [cat(1, Title), item(<<"All">>, <<>>, <<>>, 0, <<"playlist_url">>, link(Base, Auth, ["type=", Next, "&cat_id=0"]))
                 | [item(N, <<>>, <<>>, Id, <<"playlist_url">>, link(Base, Auth, ["type=", Next, "&cat_id=", integer_to_binary(Id)])) || #{<<"id">> := Id, <<"name">> := N} <- Rows]]).
 
+menu_refused(Req, P, Msg) ->
+    np_clientlog:api(Req, <<"enigma2">>, Msg, maps:get(<<"username">>, P, <<>>), maps:get(<<"password">>, P, <<>>)).
+
 %% /xplugin
 xplugin(Req0) ->
     {P, Req} = np_xtream:params(Req0),
@@ -118,9 +121,15 @@ xplugin(Req0) ->
                   {_, <<"gen_mac">>} ->
                       <<A, B, C, D, E, F>> = crypto:strong_rand_bytes(6),
                       {200, np_util:enc(iolist_to_binary(lists:join(<<":">>, [binary:encode_hex(<<X>>) || X <- [A, B, C, D, E, F]])))};
-                  {_, <<"auth">>} -> auth(P, Ip, Ua);
+                  {_, <<"auth">>} -> e2_refused(Req, P, auth(P, Ip, Ua));
                   _ -> poll(P, Ip, Ua)
               end).
+
+%% a box refused (Logs > Client logs)
+e2_refused(Req, P, {C, Msg} = Res) when C >= 400, C < 500 ->
+    np_clientlog:api(Req, <<"enigma2">>, Msg, maps:get(<<"mac">>, P, <<>>), <<>>),
+    Res;
+e2_refused(_, _, Res) -> Res.
 
 json(Req, {200, V}) -> np_util:ok(Req, V);
 json(Req, {Code, Err}) -> np_util:err(Req, Code, Err).

@@ -10,7 +10,7 @@
     <<"disallow_2nd_ip_max">> => {0, 1000}, <<"down_retry_s">> => {0, 86400}, <<"edge_port">> => {1, 65535},
     <<"epg_update_hour">> => {0, 23}, <<"expiring_video_days">> => {0, 60}, <<"flood_limit">> => {0, 100000},
     <<"flood_seconds">> => {1, 3600}, <<"hls_list_size">> => {2, 60}, <<"hls_segment_s">> => {1, 30}, <<"https_port">> => {1, 65535},
-    <<"idle_timeout_s">> => {0, 86400}, <<"keep_activity_days">> => {1, 3650}, <<"keep_connections_days">> => {1, 3650},
+    <<"idle_timeout_s">> => {0, 86400}, <<"keep_activity_days">> => {1, 3650}, <<"keep_connections_days">> => {1, 3650}, <<"keep_client_logs_days">> => {0, 3650},
     <<"keep_stream_logs_days">> => {1, 3650}, <<"login_flood">> => {0, 1000}, <<"max_simultaneous_downloads">> => {0, 100},
     <<"max_vod_conns">> => {0, 100}, <<"new_line_max_connections">> => {1, 1000}, <<"on_demand_wait_s">> => {1, 120},
     <<"playback_limit">> => {0, 72}, <<"primary_check_s">> => {0, 86400}, <<"reconnect_attempts">> => {0, 100},

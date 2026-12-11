@@ -17,17 +17,27 @@ line(P, Req) ->
     Ip = np_util:ip(Req),
     U = maps:get(<<"username">>, P, <<>>),
     Pass = maps:get(<<"password">>, P, <<>>),
+    Refused = fun(Msg) -> np_clientlog:api(Req, api_kind(Req), Msg, U, Pass), undefined end,
     case np_lines:banned(Ip) of
-        true -> undefined;
+        true -> Refused(<<"ip banned">>);
         false ->
             case np_db:row(np_lines:line_sql(), [U]) of
                 #{<<"password">> := Pw} = L ->
                     case np_util:same(Pw, Pass) of
-                        true -> case np_lines:api_ok(L, Req) of true -> L; false -> undefined end;
-                        false -> np_lines:auth_fail(Ip, U, Pass), undefined
+                        true -> case np_lines:api_ok(L, Req) of true -> L; false -> Refused(<<"restrictions on playlists and API">>) end;
+                        false -> np_lines:auth_fail(Ip, U, Pass), Refused(<<"invalid credentials">>)
                     end;
-                _ -> np_lines:auth_fail(Ip, U, <<>>), undefined
+                _ -> np_lines:auth_fail(Ip, U, <<>>), Refused(<<"invalid credentials">>)
             end
+    end.
+
+%% what the refused request was for (Logs > Client logs)
+api_kind(Req) ->
+    P = cowboy_req:path(Req),
+    case [K || {K, Ps} <- [{<<"enigma2">>, [<<"enigma2">>]}, {<<"xmltv">>, [<<"xmltv">>, <<"/epg/">>]}, {<<"m3u">>, [<<"get.php">>, <<"/playlist/">>]}],
+               binary:match(P, Ps) =/= nomatch] of
+        [K | _] -> K;
+        [] -> <<"api">>
     end.
 
 bq(L) -> case maps:get(<<"bouquet_ids">>, L) of null -> []; B -> B end.

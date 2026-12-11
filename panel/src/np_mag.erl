@@ -85,7 +85,7 @@ main(<<"stb">>, <<"handshake">>, P, Req) ->
         {_, bad} -> cowboy_req:reply(503, #{}, <<>>, Req);
         {_, Mac} ->
             Tok = case np_devices:line_device(<<"mag">>, Mac) of
-                      undefined -> bad_box(Ip, Mac), binary:encode_hex(crypto:strong_rand_bytes(16));
+                      undefined -> bad_box(Req, Ip, Mac), binary:encode_hex(crypto:strong_rand_bytes(16));
                       #{<<"id">> := Id} -> hs(Id, Rand, 0)
                   end,
             js(Req, #{<<"token">> => Tok})
@@ -123,8 +123,9 @@ bind(D = #{<<"id">> := Id}, P, Ip, Ua) ->
 token_of(P) -> maps:get(np_mag_token, P, get(np_mag_token)).
 
 %% unknown MAC: failed-login counter, and Settings > Security > "MAC brute force" (many MACs tried from one IP)
-bad_box(Ip, Mac) ->
+bad_box(Req, Ip, Mac) ->
     np_lines:auth_fail(Ip, case is_binary(Mac) of true -> Mac; false -> <<>> end),
+    np_clientlog:api(Req, <<"mag">>, <<"invalid credentials">>, Mac, <<>>),
     _ = is_binary(Mac) andalso np_lines:brute(Ip, <<"bruteforce_mac_attempts">>, <<"m:", Ip/binary>>, Mac),
     ok.
 
@@ -142,7 +143,7 @@ live_ext() -> case np_util:ss(<<"mag_container">>) of <<"m3u8">> -> "m3u8"; _ ->
 all_cat(L) -> case on(<<"show_all_category_mag">>) of true -> L; false -> tl(L) end.
 
 public(<<"stb">>, <<"get_profile">>, P, D, Ip, Req) ->
-    _ = D =:= undefined andalso bad_box(Ip, case mac(P, Req) of bad -> undefined; M -> M end),
+    _ = D =:= undefined andalso bad_box(Req, Ip, case mac(P, Req) of bad -> undefined; M -> M end),
     Base = data("profile"),
     Limit = np_util:si(<<"playback_limit">>, 0),
     Prof = case D of

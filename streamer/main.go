@@ -100,6 +100,7 @@ func main() {
 	go cfLoop()
 	go floodJanitor()
 	go secFlusher()
+	go clientFlusher()
 	go archiveLoop()
 	go cardJanitor()
 	go renewalLoop()
@@ -198,6 +199,7 @@ func panelProxy(pu *url.URL) *httputil.ReverseProxy {
 		r.Header.Set("X-Np-Net", netKind(asn))
 		r.Header.Set("X-Forwarded-Host", host)
 		r.Header.Set("X-Forwarded-Proto", proto)
+		r.Header.Set("X-Np-From", strconv.FormatInt(nodeID, 10)) // the server the request came to (Logs > Client logs)
 		if !strings.HasPrefix(r.URL.Path, "/internal/") {
 			r.Header.Del("X-Np-Key")
 		}

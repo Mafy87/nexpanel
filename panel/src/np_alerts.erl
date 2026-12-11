@@ -141,7 +141,7 @@ server(#{<<"id">> := Sid, <<"seen">> := Seen}, #{cfg := Cfg, now := Now, prev :=
             O = [{{offline, Sid}, Sid, false, #{rtext => <<"Back online">>}} || on(R, <<"offline">>)]
                 ++ level(cpu, <<"CPU">>, maps:get(<<"cpu">>, U), R, Sid, Ctx, 5, "")
                 ++ level(ram, <<"RAM">>, maps:get(<<"ram">>, U), R, Sid, Ctx, 5, mem(St, <<"mem_used">>, <<"mem_total">>))
-                ++ level(disk, <<"Disk">>, maps:get(<<"disk">>, U), R, Sid, Ctx, 2, mem(St, <<"disk_used">>, <<"disk_total">>))
+                ++ level(disk, <<"Disk">>, maps:get(<<"disk">>, U), R, Sid, Ctx, 2, disk_detail(St))
                 ++ channels(Sid, St, R, Ctx),
             {C2, Ev} = engine(Sid, St, maps:get(Sid, P0, undefined), R, C),
             {lists:reverse(O) ++ Obs, Off, P#{Sid => snap(St)}, lists:foldl(fun({Sv, T}, A) -> push(Sid, Sv, T, A) end, C2, Ev)}
@@ -158,7 +158,22 @@ usage(St) ->
                            _ -> null
                        end end,
     #{<<"cpu">> => case maps:get(<<"cpu">>, St, null) of V when is_number(V) -> round(V); _ -> null end,
-      <<"ram">> => Pct(<<"mem_used">>, <<"mem_total">>), <<"disk">> => Pct(<<"disk_used">>, <<"disk_total">>)}.
+      <<"ram">> => Pct(<<"mem_used">>, <<"mem_total">>),
+      <<"disk">> => case fullest(St) of none -> Pct(<<"disk_used">>, <<"disk_total">>); {P, _} -> round(P) end}.
+
+%% the fullest of the server's disks: a full system disk is never hidden by a big storage disk with room left
+fullest(St) ->
+    Ds = case maps:get(<<"disks">>, St, []) of L when is_list(L) -> L; _ -> [] end,
+    case [{U * 100 / T, D} || #{<<"total">> := T, <<"used">> := U} = D <- Ds, is_number(T), T > 0, is_number(U)] of
+        [] -> none;
+        Fs -> lists:last(lists:keysort(1, Fs))
+    end.
+
+disk_detail(St) ->
+    case fullest(St) of
+        {_, #{<<"path">> := P, <<"used">> := U, <<"total">> := T}} -> [" (", P, ": ", gb(U), " of ", gb(T), ")"];
+        _ -> mem(St, <<"disk_used">>, <<"disk_total">>)
+    end.
 
 mem(St, A, B) ->
     case {maps:get(A, St, null), maps:get(B, St, null)} of

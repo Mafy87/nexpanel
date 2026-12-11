@@ -1491,3 +1491,28 @@ INSERT INTO settings(key, value) SELECT 'status_cards', '{"offline": {"on": fals
     coalesce((SELECT value FROM settings WHERE key = 'conn_card'), '{"on": false, "title": "This account is already in use", "body": "This subscription is already playing on another device. Stop it there, then try again.", "style": "alert"}'::jsonb))
 ON CONFLICT (key) DO NOTHING;
 DELETE FROM settings WHERE key = 'conn_card';
+
+-- 1.6.4: Logs > Client logs (like XC VM): each refused connection attempt of a line, with what was tried
+CREATE TABLE IF NOT EXISTS client_logs (
+  id bigserial PRIMARY KEY,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_at timestamptz NOT NULL DEFAULT now(),
+  hits integer NOT NULL DEFAULT 1,
+  reason text NOT NULL,
+  message text NOT NULL DEFAULT '',
+  line_id bigint,
+  username text NOT NULL DEFAULT '',
+  password text NOT NULL DEFAULT '',
+  kind text NOT NULL DEFAULT '',
+  content_id bigint,
+  url text NOT NULL DEFAULT '',
+  ip text NOT NULL DEFAULT '',
+  country text NOT NULL DEFAULT '',
+  ua text NOT NULL DEFAULT '',
+  server_id bigint
+);
+CREATE INDEX IF NOT EXISTS client_logs_last ON client_logs(last_at DESC);
+CREATE INDEX IF NOT EXISTS client_logs_ip ON client_logs(ip, id DESC);
+CREATE INDEX IF NOT EXISTS client_logs_line ON client_logs(line_id, id DESC);
+CREATE INDEX IF NOT EXISTS client_logs_reason ON client_logs(reason, id DESC);
+INSERT INTO settings(key, value) VALUES ('keep_client_logs_days', '30') ON CONFLICT (key) DO NOTHING;

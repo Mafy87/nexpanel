@@ -144,7 +144,7 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
   you choose (lines, resellers' clients, everyone, by channel or category), MPEG-TS and HLS, no transcoding.
 - Renewal Cards (beta): each reseller's own card (logo, contacts, QR code, days left in 5 languages) over the channel
   for his clients whose subscription ends soon, with the admin's approval; optional, off by default. See [Cards](docs/cards.md).
-- Live connections, connection history, activity logs, blocks (IP / CIDR, country, ASN, user agent), flood protection.
+- Live connections, connection history, activity logs, client logs (each refused connection attempt, like XC VM), blocks (IP / CIDR, country, ASN, user agent), flood protection.
 
 **Infrastructure**
 - Load balancers installed from the panel over SSH, each with a local copy of the lines and catalogue

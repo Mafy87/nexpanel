@@ -49,7 +49,7 @@ func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string)
 	}
 	res, err := authorizeSlot(user, pass, "live", id, clientIP(r), r.UserAgent(), fmtx, viaOf(r), slot)
 	if err != nil {
-		authFail(w, r, err, fmtx)
+		authFail(w, r, authWho{user, pass, "live", id}, err, fmtx)
 		return
 	}
 	if res.Redirect != "" {

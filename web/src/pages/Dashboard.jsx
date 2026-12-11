@@ -55,6 +55,27 @@ const Bar = ({ pct, tone }) => (
 const pct = (u, t) => (t ? (100 * u) / t : 0);
 const upFor = (s) => { if (!s) return "—"; const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600); return d ? `${d}d ${h}h` : `${h}h ${Math.floor((s % 3600) / 60)}m`; };
 
+// every disk of the server when it has several (Disk above: all of them together)
+function Disks({ s, l }) {
+  if ((l.disks || []).length < 2) return null;
+  return (
+    <div className="space-y-1.5 pl-2 border-l border-white/10" data-testid={`dash-server-disks-${s.id}`}>
+      {l.disks.map((d, i) => {
+        const v = pct(d.used, d.total);
+        return (
+          <div key={d.path} data-testid={`dash-server-disk-${s.id}-${i}`}>
+            <div className="flex justify-between gap-2 text-[10px]">
+              <span className="font-mono text-slate-500 truncate" title={`${d.path} (${d.fs})`}>{d.path}</span>
+              <span className="font-mono text-slate-400 whitespace-nowrap">{v.toFixed(0)}% <span className="text-slate-600">· {fmt.bytes(d.used)} / {fmt.bytes(d.total)}</span></span>
+            </div>
+            <Bar pct={v} tone="bg-purple-500/70" />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function ServerCard({ s }) {
   const l = s.live;
   const mem = l ? pct(l.mem_used, l.mem_total) : 0;
@@ -79,10 +100,11 @@ function ServerCard({ s }) {
           {[["CPU", l.cpu ?? 0, `${l.cores || "?"} cores · load ${l.load || "—"}`, "bg-blue-500"], ["RAM", mem, `${fmt.bytes(l.mem_used)} / ${fmt.bytes(l.mem_total)}`, "bg-emerald-500"],
             ["Disk", disk, `${fmt.bytes(l.disk_used)} / ${fmt.bytes(l.disk_total)}`, "bg-purple-500"]].map(([k, v, sub, tone]) => (
             <div key={k} data-testid={`dash-server-${k.toLowerCase()}-${s.id}`}>
-              <div className="flex justify-between text-[11px]"><span className="text-slate-400">{k}</span><span className="font-mono text-slate-300">{Number(v).toFixed(0)}% <span className="text-slate-500">· {sub}</span></span></div>
+              <div className="flex justify-between text-[11px]"><span className="text-slate-400">{k === "Disk" && (l.disks || []).length > 1 ? `Disks (${l.disks.length})` : k}</span><span className="font-mono text-slate-300">{Number(v).toFixed(0)}% <span className="text-slate-500">· {sub}</span></span></div>
               <Bar pct={v} tone={tone} />
             </div>
           ))}
+          <Disks s={s} l={l} />
           {l.archive && (l.archive.recording > 0 || l.archive.bytes > 0 || l.archive.paused) && (
             <div data-testid={`dash-server-timeshift-${s.id}`} className={cx("text-[11px] rounded-md px-2.5 py-1.5 border", l.archive.paused ? "border-red-500/40 bg-red-500/10 text-red-200" : "border-white/5 bg-white/[0.02] text-slate-400")}>
               {l.archive.paused
